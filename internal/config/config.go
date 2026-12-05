@@ -2,7 +2,10 @@ package config
 
 import (
 	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -30,6 +33,11 @@ type Config struct {
 	PrivateKey        *ecdsa.PrivateKey
 	PublicKey         *ecdsa.PublicKey
 	AllowIPLiterals   bool
+
+	// AdditionalPublicKeys maps kid -> base64-encoded SPKI public key.
+	// These keys are still trusted during a rotation; the active signing key
+	// is always PublicKey.
+	AdditionalPublicKeys map[string]string
 
 	// Certificate retrieval configuration
 	CertDialTimeout     time.Duration
@@ -115,6 +123,11 @@ func Load() (*Config, error) {
 
 	cfg.AllowIPLiterals = getEnvBool("ALLOW_IP_LITERALS", false)
 
+	cfg.AdditionalPublicKeys, err = parseAdditionalPublicKeys(os.Getenv("ADDITIONAL_PUBLIC_KEYS"))
+	if err != nil {
+		return nil, fmt.Errorf("invalid ADDITIONAL_PUBLIC_KEYS: %w", err)
+	}
+
 	// Certificate retrieval configuration
 	cfg.CertDialTimeout, err = getEnvDuration("CERT_DIAL_TIMEOUT", 10*time.Second)
 	if err != nil {
@@ -193,6 +206,47 @@ func getEnvBool(key string, defaultValue bool) bool {
 	default:
 		return defaultValue
 	}
+}
+
+// parseAdditionalPublicKeys parses ADDITIONAL_PUBLIC_KEYS, a JSON object mapping
+// a kid to a base64-encoded DER SubjectPublicKeyInfo (SPKI) ECDSA P-256 key.
+// Unset/empty means no additional trusted keys.
+func parseAdditionalPublicKeys(raw string) (map[string]string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return map[string]string{}, nil
+	}
+
+	keys := map[string]string{}
+	if err := json.Unmarshal([]byte(raw), &keys); err != nil {
+		return nil, fmt.Errorf("must be a JSON object mapping kid to base64 SPKI: %w", err)
+	}
+	if keys == nil {
+		return nil, errors.New("must be a JSON object mapping kid to base64 SPKI")
+	}
+
+	for kid, encoded := range keys {
+		if strings.TrimSpace(kid) == "" {
+			return nil, errors.New("key id must not be empty")
+		}
+
+		der, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
+		if err != nil {
+			return nil, fmt.Errorf("key %q: spki is not valid base64: %w", kid, err)
+		}
+
+		parsed, err := x509.ParsePKIXPublicKey(der)
+		if err != nil {
+			return nil, fmt.Errorf("key %q: spki is not a valid PKIX public key: %w", kid, err)
+		}
+
+		publicKey, ok := parsed.(*ecdsa.PublicKey)
+		if !ok || publicKey.Curve != elliptic.P256() {
+			return nil, fmt.Errorf("key %q: spki must be an ECDSA P-256 public key", kid)
+		}
+	}
+
+	return keys, nil
 }
 
 // parsePrivateKey parses an ECDSA P-256 private key from PEM format

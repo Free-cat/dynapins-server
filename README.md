@@ -42,6 +42,7 @@ The server is configured entirely via environment variables for maximum flexibil
 | `ALLOWED_DOMAINS` | Comma-separated list of domains and wildcards to allow | **Yes** | - | `"example.com,*.example.com,api.anotherexample.com"` |
 | `SIGNATURE_LIFETIME` | The validity period of the generated JWS signature | No | `1h` | `1h`, `30m`, `2h30m` |
 | `PRIVATE_KEY_PEM` | The PEM-encoded ECDSA P-256 private key for signing | **Yes** | - | `"-----BEGIN PRIVATE KEY-----..."` |
+| `ADDITIONAL_PUBLIC_KEYS` | JSON object mapping `kid` to base64-encoded SPKI public keys still trusted during rotation | No | `{}` | `{"a1b2c3d4":"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE..."}` |
 | `ALLOW_IP_LITERALS` | Allow IP addresses as domains (for development only) | No | `false` | `true`, `false` |
 | **Certificate Retrieval & Caching** |
 | `CERT_DIAL_TIMEOUT` | Maximum time to wait when connecting to retrieve certificates | No | `10s` | `10s`, `15s`, `30s` |

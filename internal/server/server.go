@@ -41,6 +41,7 @@ func NewWithRetriever(cfg *config.Config, retriever cert.CertRetriever) *Server 
 
 	// Register routes
 	s.mux.HandleFunc("/v1/pins", s.handleGetPins)
+	s.mux.HandleFunc("/.well-known/dsp-signing-keys", s.handleSigningKeys)
 	s.mux.HandleFunc("/health", s.handleHealth)
 	s.mux.HandleFunc("/readiness", s.handleReadiness)
 

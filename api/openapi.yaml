@@ -36,6 +36,8 @@ servers:
 tags:
   - name: pins
     description: Certificate pinning operations
+  - name: keys
+    description: Signing key discovery
   - name: health
     description: Health check endpoints
 
@@ -151,6 +153,35 @@ paths:
               example:
                 error: "Failed to generate signed token"
                 code: 500
+
+  /.well-known/dsp-signing-keys:
+    get:
+      tags:
+        - keys
+      summary: Signing key discovery
+      description: |
+        Publishes the server's signing public keys as base64-encoded SPKI.
+        The first entry is the active signing key (matching the `kid` in JWS
+        headers). Additional entries are previously trusted keys still accepted
+        during a rotation. Public keys are public; no authentication is required.
+      operationId: getSigningKeys
+      responses:
+        '200':
+          description: Signing keys, active key first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SigningKeysResponse'
+              example:
+                keys:
+                  - kid: a1b2c3d4
+                    alg: ES256
+                    spki: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE..."
+                  - kid: 0badc0de
+                    alg: ES256
+                    spki: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE..."
+        '405':
+          description: Method not allowed - only GET is supported
 
   /health:
     get:
@@ -327,6 +358,40 @@ components:
           type: string
           description: Reason why the server is not ready
           example: "crypto keys not initialized"
+
+    SigningKeysResponse:
+      type: object
+      required:
+        - keys
+      properties:
+        keys:
+          type: array
+          description: |
+            Trusted signing public keys. The first entry is the active signing key;
+            any further entries are additional keys still trusted during rotation.
+          items:
+            $ref: '#/components/schemas/SigningKey'
+
+    SigningKey:
+      type: object
+      required:
+        - kid
+        - alg
+        - spki
+      properties:
+        kid:
+          type: string
+          description: Key identifier (first 8 hex chars of SHA-256 over the SPKI)
+          example: a1b2c3d4
+        alg:
+          type: string
+          description: Signing algorithm used with this key
+          example: ES256
+        spki:
+          type: string
+          format: byte
+          description: Standard base64 of the DER-encoded SubjectPublicKeyInfo
+          example: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE..."
 
   securitySchemes: {}
 

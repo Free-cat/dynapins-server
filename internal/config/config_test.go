@@ -5,6 +5,8 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"os"
 	"testing"
@@ -212,6 +214,85 @@ func TestLoad_CertCacheMaxEntries(t *testing.T) {
 			}
 			if cfg.CertCacheMaxEntries != tt.want {
 				t.Errorf("Expected CertCacheMaxEntries %d, got %d", tt.want, cfg.CertCacheMaxEntries)
+			}
+		})
+	}
+}
+
+func TestLoad_AdditionalPublicKeys(t *testing.T) {
+	privateKeyPEM := generateTestPrivateKeyPEM(t)
+
+	// An extra ECDSA P-256 public key, as base64-encoded SPKI.
+	otherKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("Failed to generate key: %v", err)
+	}
+	otherDER, err := x509.MarshalPKIXPublicKey(&otherKey.PublicKey)
+	if err != nil {
+		t.Fatalf("Failed to marshal public key: %v", err)
+	}
+	otherSPKI := base64.StdEncoding.EncodeToString(otherDER)
+
+	payload, err := json.Marshal(map[string]string{"deadbeef": otherSPKI})
+	if err != nil {
+		t.Fatalf("Failed to marshal ADDITIONAL_PUBLIC_KEYS: %v", err)
+	}
+
+	t.Setenv("ALLOWED_DOMAINS", "example.com")
+	t.Setenv("PRIVATE_KEY_PEM", privateKeyPEM)
+	t.Setenv("ADDITIONAL_PUBLIC_KEYS", string(payload))
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Failed to load config: %v", err)
+	}
+
+	if len(cfg.AdditionalPublicKeys) != 1 {
+		t.Fatalf("Expected 1 additional key, got %d", len(cfg.AdditionalPublicKeys))
+	}
+	if got := cfg.AdditionalPublicKeys["deadbeef"]; got != otherSPKI {
+		t.Errorf("Expected additional key spki %q, got %q", otherSPKI, got)
+	}
+}
+
+func TestLoad_AdditionalPublicKeys_DefaultEmpty(t *testing.T) {
+	t.Setenv("ALLOWED_DOMAINS", "example.com")
+	t.Setenv("PRIVATE_KEY_PEM", generateTestPrivateKeyPEM(t))
+	t.Setenv("ADDITIONAL_PUBLIC_KEYS", "")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Failed to load config: %v", err)
+	}
+	if cfg.AdditionalPublicKeys == nil {
+		t.Fatal("Expected empty non-nil AdditionalPublicKeys map")
+	}
+	if len(cfg.AdditionalPublicKeys) != 0 {
+		t.Errorf("Expected no additional keys, got %d", len(cfg.AdditionalPublicKeys))
+	}
+}
+
+func TestLoad_InvalidAdditionalPublicKeys(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+	}{
+		{name: "invalid json", value: `{"kid":`},
+		{name: "not an object", value: `["kid"]`},
+		{name: "json null", value: `null`},
+		{name: "non-base64 spki", value: `{"kid":"not-base64!!!"}`},
+		{name: "empty kid", value: `{"":"AAAA"}`},
+		{name: "base64 but not a public key", value: `{"kid":"AAAA"}`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("ALLOWED_DOMAINS", "example.com")
+			t.Setenv("PRIVATE_KEY_PEM", generateTestPrivateKeyPEM(t))
+			t.Setenv("ADDITIONAL_PUBLIC_KEYS", tt.value)
+
+			if _, err := Load(); err == nil {
+				t.Fatalf("Expected error for ADDITIONAL_PUBLIC_KEYS %q", tt.value)
 			}
 		})
 	}

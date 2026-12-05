@@ -2,15 +2,29 @@ package server
 
 import (
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"time"
 
 	"pinning-server/internal/crypto"
 	"pinning-server/internal/logger"
 	"pinning-server/internal/models"
 )
+
+// signingKey is one entry of the public signing-key set.
+type signingKey struct {
+	KID  string `json:"kid"`
+	Alg  string `json:"alg"`
+	SPKI string `json:"spki"`
+}
+
+// signingKeysResponse is the payload of GET /.well-known/dsp-signing-keys.
+type signingKeysResponse struct {
+	Keys []signingKey `json:"keys"`
+}
 
 // handleGetPins handles GET /v1/pins?domain=example.com
 func (s *Server) handleGetPins(w http.ResponseWriter, r *http.Request) {
@@ -140,6 +154,58 @@ func (s *Server) handleGetPins(w http.ResponseWriter, r *http.Request) {
 		"pin_count", len(pins),
 		"fallback", isFallback,
 		"duration_ms", time.Since(start).Milliseconds())
+}
+
+// handleSigningKeys handles GET /.well-known/dsp-signing-keys.
+// It publishes the active signing public key first, followed by any additional
+// keys still trusted during a rotation. Public keys are public; no auth needed.
+func (s *Server) handleSigningKeys(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeError(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	if s.config.PublicKey == nil {
+		writeError(w, "Signing keys not initialized", http.StatusServiceUnavailable)
+		return
+	}
+
+	activeSPKI, err := x509.MarshalPKIXPublicKey(s.config.PublicKey)
+	if err != nil {
+		logger.Error("Failed to marshal active public key", "error", err)
+		writeError(w, "Failed to encode signing keys", http.StatusInternalServerError)
+		return
+	}
+
+	response := signingKeysResponse{
+		Keys: make([]signingKey, 0, 1+len(s.config.AdditionalPublicKeys)),
+	}
+	response.Keys = append(response.Keys, signingKey{
+		KID:  s.keyID,
+		Alg:  "ES256",
+		SPKI: base64.StdEncoding.EncodeToString(activeSPKI),
+	})
+
+	// Include additional trusted keys in a deterministic order.
+	kids := make([]string, 0, len(s.config.AdditionalPublicKeys))
+	for kid := range s.config.AdditionalPublicKeys {
+		kids = append(kids, kid)
+	}
+	sort.Strings(kids)
+	for _, kid := range kids {
+		response.Keys = append(response.Keys, signingKey{
+			KID:  kid,
+			Alg:  "ES256",
+			SPKI: s.config.AdditionalPublicKeys[kid],
+		})
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if err := json.NewEncoder(w).Encode(response); err != nil {
+		logger.Error("Failed to encode signing keys response", "error", err)
+	}
 }
 
 // handleHealth handles GET /health - basic liveness check
