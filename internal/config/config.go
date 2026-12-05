@@ -96,7 +96,7 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("invalid SIGNATURE_LIFETIME: %w", err)
 	}
 
-	cfg.FallbackLifetime, err = getEnvDuration("FALLBACK_LIFETIME", 2160*time.Hour)
+	cfg.FallbackLifetime, err = getEnvDuration("FALLBACK_LIFETIME", 720*time.Hour)
 	if err != nil {
 		return nil, fmt.Errorf("invalid FALLBACK_LIFETIME: %w", err)
 	}
