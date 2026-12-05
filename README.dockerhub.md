@@ -54,6 +54,7 @@ All configuration is done via environment variables:
 | `MAX_HEADER_BYTES` | No | `1048576` | Max header size in bytes (1MB) |
 | `CERT_DIAL_TIMEOUT` | No | `10s` | TLS connection timeout |
 | `CERT_CACHE_TTL` | No | `5m` | Certificate cache TTL (0 to disable) |
+| `CERT_CACHE_MAX_ENTRIES` | No | `1024` | Max cached domains (LRU eviction) |
 | `ALLOW_IP_LITERALS` | No | `false` | Allow IP addresses (dev only) |
 | `LOG_LEVEL` | No | `info` | Log level (debug/info/warn/error) |
 

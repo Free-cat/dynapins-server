@@ -172,4 +172,67 @@ func TestLoad_Defaults(t *testing.T) {
 	if cfg.SignatureLifetime != 1*time.Hour {
 		t.Errorf("Expected default signature lifetime 1h, got %v", cfg.SignatureLifetime)
 	}
+
+	if cfg.CertCacheMaxEntries != 1024 {
+		t.Errorf("Expected default cert cache max entries 1024, got %d", cfg.CertCacheMaxEntries)
+	}
+}
+
+func TestLoad_CertCacheMaxEntries(t *testing.T) {
+	privateKeyPEM := generateTestPrivateKeyPEM(t)
+
+	tests := []struct {
+		name    string
+		value   string
+		want    int
+		wantErr bool
+	}{
+		{name: "default when unset", value: "", want: 1024},
+		{name: "custom value", value: "42", want: 42},
+		{name: "zero falls back to default", value: "0", want: 1024},
+		{name: "negative falls back to default", value: "-5", want: 1024},
+		{name: "invalid value errors", value: "not-a-number", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("ALLOWED_DOMAINS", "example.com")
+			t.Setenv("PRIVATE_KEY_PEM", privateKeyPEM)
+			t.Setenv("CERT_CACHE_MAX_ENTRIES", tt.value)
+
+			cfg, err := Load()
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("Expected error for invalid CERT_CACHE_MAX_ENTRIES")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Failed to load config: %v", err)
+			}
+			if cfg.CertCacheMaxEntries != tt.want {
+				t.Errorf("Expected CertCacheMaxEntries %d, got %d", tt.want, cfg.CertCacheMaxEntries)
+			}
+		})
+	}
+}
+
+// generateTestPrivateKeyPEM returns a PKCS8-encoded ECDSA P-256 key in PEM form.
+func generateTestPrivateKeyPEM(t *testing.T) string {
+	t.Helper()
+
+	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("Failed to generate key: %v", err)
+	}
+
+	privateKeyBytes, err := x509.MarshalPKCS8PrivateKey(privateKey)
+	if err != nil {
+		t.Fatalf("Failed to marshal private key: %v", err)
+	}
+
+	return string(pem.EncodeToMemory(&pem.Block{
+		Type:  "PRIVATE KEY",
+		Bytes: privateKeyBytes,
+	}))
 }

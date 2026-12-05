@@ -32,8 +32,9 @@ type Config struct {
 	AllowIPLiterals   bool
 
 	// Certificate retrieval configuration
-	CertDialTimeout time.Duration
-	CertCacheTTL    time.Duration
+	CertDialTimeout     time.Duration
+	CertCacheTTL        time.Duration
+	CertCacheMaxEntries int
 
 	// Logging configuration
 	LogLevel string
@@ -123,6 +124,16 @@ func Load() (*Config, error) {
 	cfg.CertCacheTTL, err = getEnvDuration("CERT_CACHE_TTL", 5*time.Minute)
 	if err != nil {
 		return nil, fmt.Errorf("invalid CERT_CACHE_TTL: %w", err)
+	}
+
+	cfg.CertCacheMaxEntries, err = getEnvInt("CERT_CACHE_MAX_ENTRIES", 1024)
+	if err != nil {
+		return nil, fmt.Errorf("invalid CERT_CACHE_MAX_ENTRIES: %w", err)
+	}
+	// A non-positive cap would either mean "unbounded" (unsafe) or silently
+	// disable caching; fall back to the safe default instead.
+	if cfg.CertCacheMaxEntries <= 0 {
+		cfg.CertCacheMaxEntries = 1024
 	}
 
 	// Logging configuration

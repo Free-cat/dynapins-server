@@ -46,6 +46,7 @@ The server is configured entirely via environment variables for maximum flexibil
 | **Certificate Retrieval & Caching** |
 | `CERT_DIAL_TIMEOUT` | Maximum time to wait when connecting to retrieve certificates | No | `10s` | `10s`, `15s`, `30s` |
 | `CERT_CACHE_TTL` | Certificate cache TTL (0 to disable caching) | No | `5m` | `5m`, `10m`, `0` (disabled) |
+| `CERT_CACHE_MAX_ENTRIES` | Maximum number of cached domains (LRU eviction) | No | `1024` | `512`, `1024`, `4096` |
 | **Logging** |
 | `LOG_LEVEL` | Logging level (debug, info, warn, error) | No | `info` | `info`, `debug`, `error` |
 

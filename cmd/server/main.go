@@ -38,6 +38,7 @@ func main() {
 		"max_header_bytes", cfg.MaxHeaderBytes,
 		"cert_dial_timeout", cfg.CertDialTimeout.String(),
 		"cert_cache_ttl", cfg.CertCacheTTL.String(),
+		"cert_cache_max_entries", cfg.CertCacheMaxEntries,
 		"allow_ip_literals", cfg.AllowIPLiterals)
 
 	// Create HTTP server

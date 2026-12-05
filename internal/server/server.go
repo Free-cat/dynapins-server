@@ -20,7 +20,12 @@ type Server struct {
 
 // New creates a new HTTP server
 func New(cfg *config.Config) *Server {
-	return NewWithRetriever(cfg, cert.NewRetriever(cfg.CertDialTimeout, cfg.CertCacheTTL))
+	return NewWithRetriever(cfg, cert.NewRetriever(
+		cfg.CertDialTimeout,
+		cfg.CertCacheTTL,
+		cfg.CertCacheMaxEntries,
+		cfg.AllowIPLiterals,
+	))
 }
 
 // NewWithRetriever creates a new HTTP server with a custom certificate retriever

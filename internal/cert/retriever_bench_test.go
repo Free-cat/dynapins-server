@@ -14,7 +14,7 @@ import (
 // BenchmarkNewRetriever benchmarks retriever creation
 func BenchmarkNewRetriever(b *testing.B) {
 	for i := 0; i < b.N; i++ {
-		NewRetriever(10*time.Second, 5*time.Minute)
+		NewRetriever(10*time.Second, 5*time.Minute, 1024, false)
 	}
 }
 
@@ -31,7 +31,7 @@ func BenchmarkNewRetrieverWithDifferentTimeouts(b *testing.B) {
 	for _, timeout := range timeouts {
 		b.Run(timeout.String(), func(b *testing.B) {
 			for i := 0; i < b.N; i++ {
-				NewRetriever(timeout, 5*time.Minute)
+				NewRetriever(timeout, 5*time.Minute, 1024, false)
 			}
 		})
 	}
@@ -41,7 +41,7 @@ func BenchmarkNewRetrieverWithDifferentTimeouts(b *testing.B) {
 func BenchmarkNewRetrieverParallel(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			NewRetriever(10*time.Second, 5*time.Minute)
+			NewRetriever(10*time.Second, 5*time.Minute, 1024, false)
 		}
 	})
 }

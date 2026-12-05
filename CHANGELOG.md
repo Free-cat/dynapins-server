@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `CERT_CACHE_MAX_ENTRIES` (default `1024`): the certificate cache is now bounded (LRU) and purges expired entries.
+
+### Security
+- SSRF guard for certificate retrieval: domains resolving to private, loopback, link-local, multicast or unspecified addresses are rejected, and the server dials the validated IP directly (no second DNS lookup).
+
 ## [0.2.1] - 2025-10-18
 
 ### Fixed
