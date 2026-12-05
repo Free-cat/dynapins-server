@@ -26,6 +26,7 @@ type Config struct {
 	// Domain and security configuration
 	AllowedDomains    []string
 	SignatureLifetime time.Duration
+	FallbackLifetime  time.Duration
 	PrivateKey        *ecdsa.PrivateKey
 	PublicKey         *ecdsa.PublicKey
 	AllowIPLiterals   bool
@@ -92,6 +93,11 @@ func Load() (*Config, error) {
 	cfg.SignatureLifetime, err = getEnvDuration("SIGNATURE_LIFETIME", 1*time.Hour)
 	if err != nil {
 		return nil, fmt.Errorf("invalid SIGNATURE_LIFETIME: %w", err)
+	}
+
+	cfg.FallbackLifetime, err = getEnvDuration("FALLBACK_LIFETIME", 2160*time.Hour)
+	if err != nil {
+		return nil, fmt.Errorf("invalid FALLBACK_LIFETIME: %w", err)
 	}
 
 	privateKeyPEM := os.Getenv("PRIVATE_KEY_PEM")

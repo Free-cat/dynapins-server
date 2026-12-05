@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/x509"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -45,9 +46,15 @@ func (s *Server) handleGetPins(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Check if backup pins should be included
-	includeBackupStr := r.URL.Query().Get("include-backup-pins")
-	includeBackup := includeBackupStr == "true"
+	// include-backup-pins is deprecated and ignored: leaf + intermediate are always returned.
+	// ?fallback=1 signs with the long-lived FALLBACK_LIFETIME for baking into the app.
+	fallbackParam := r.URL.Query().Get("fallback")
+	isFallback := fallbackParam == "1" || fallbackParam == "true"
+
+	ttl := s.config.SignatureLifetime
+	if isFallback {
+		ttl = s.config.FallbackLifetime
+	}
 
 	logger.Info("Processing pins request", "domain", domain, "remote_addr", r.RemoteAddr)
 
@@ -80,13 +87,11 @@ func (s *Server) handleGetPins(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Determine which certificates to use for pin generation
+	// Always pin leaf + intermediate (when present). Root is never pinned.
 	var certsForPinning []*x509.Certificate
-	if includeBackup && len(certs) > 1 {
-		// Use leaf and intermediate certificate
+	if len(certs) > 1 {
 		certsForPinning = certs[:2]
 	} else if len(certs) > 0 {
-		// Use only leaf certificate
 		certsForPinning = certs[:1]
 	}
 
@@ -99,7 +104,7 @@ func (s *Server) handleGetPins(w http.ResponseWriter, r *http.Request) {
 		s.keyID,
 		domain,
 		pins,
-		s.config.SignatureLifetime,
+		ttl,
 	)
 	if err != nil {
 		logger.Error("Failed to create JWS token", "domain", domain, "error", err)
@@ -119,8 +124,9 @@ func (s *Server) handleGetPins(w http.ResponseWriter, r *http.Request) {
 		"jws": jwsToken,
 	}
 
-	// Write response
+	// Write response. max-age lets caches reuse the signed set until it expires.
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", fmt.Sprintf("max-age=%d", int(ttl.Seconds())))
 	w.WriteHeader(http.StatusOK)
 	if err := json.NewEncoder(w).Encode(response); err != nil {
 		logger.Error("Failed to encode response", "error", err)
@@ -132,7 +138,7 @@ func (s *Server) handleGetPins(w http.ResponseWriter, r *http.Request) {
 		"domain", domain,
 		"status", http.StatusOK,
 		"pin_count", len(pins),
-		"include_backup", includeBackup,
+		"fallback", isFallback,
 		"duration_ms", time.Since(start).Milliseconds())
 }
 

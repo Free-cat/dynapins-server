@@ -239,6 +239,7 @@ func createTestServerWithFakeRetrieverAndDomains(t *testing.T, domains []string)
 		Port:              8080,
 		AllowedDomains:    domains,
 		SignatureLifetime: 1 * time.Hour,
+		FallbackLifetime:  48 * time.Hour,
 		PrivateKey:        privateKey,
 		PublicKey:         publicKey,
 		CertDialTimeout:   10 * time.Second,
@@ -272,19 +273,19 @@ func TestHandleGetPins_BackupPins(t *testing.T) {
 		expectedPinCount int
 	}{
 		{
-			name:             "without_backup_pins",
+			name:             "include_backup_false_ignored",
 			includeBackup:    "false",
-			expectedPinCount: 1, // Only leaf cert
+			expectedPinCount: 2, // leaf + intermediate regardless of the deprecated param
 		},
 		{
-			name:             "with_backup_pins",
+			name:             "include_backup_true",
 			includeBackup:    "true",
-			expectedPinCount: 2, // Leaf + intermediate
+			expectedPinCount: 2,
 		},
 		{
 			name:             "default_no_param",
 			includeBackup:    "",
-			expectedPinCount: 1, // Default is only leaf
+			expectedPinCount: 2,
 		},
 	}
 
