@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"pinning-server/internal/cert"
-	"pinning-server/internal/config"
-	"pinning-server/internal/crypto"
+	"github.com/Free-cat/dynapins-server/internal/cert"
+	"github.com/Free-cat/dynapins-server/internal/config"
+	"github.com/Free-cat/dynapins-server/internal/crypto"
 )
 
 func TestHandleSigningKeys_ActiveKey(t *testing.T) {

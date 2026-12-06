@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"pinning-server/internal/metrics"
+	"github.com/Free-cat/dynapins-server/internal/metrics"
 )
 
 // CertRetriever is an interface for retrieving TLS certificates

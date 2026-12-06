@@ -7,8 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-06
+
 ### Added
+- `GET /metrics` with Prometheus counters/histograms: request status, latency, certificate cache
+  hit/miss, fetch errors and rate-limited requests. Domain names are deliberately not labels.
+- Per-client-IP token-bucket rate limiting on `/v1/pins` (`RATE_LIMIT_RPS`, default `20`;
+  `RATE_LIMIT_BURST`, default `40`; `<= 0` disables). Over-limit requests get `429` and
+  `Retry-After`; the limiter map is bounded and evicts idle clients.
 - `CERT_CACHE_MAX_ENTRIES` (default `1024`): the certificate cache is now bounded (LRU) and purges expired entries.
+
+### Changed
+- Go module path is now `github.com/Free-cat/dynapins-server` (was `pinning-server`).
 
 ### Security
 - SSRF guard for certificate retrieval: domains resolving to private, loopback, link-local, multicast or unspecified addresses are rejected, and the server dials the validated IP directly (no second DNS lookup).

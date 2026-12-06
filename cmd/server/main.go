@@ -8,9 +8,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"pinning-server/internal/config"
-	"pinning-server/internal/logger"
-	"pinning-server/internal/server"
+	"github.com/Free-cat/dynapins-server/internal/config"
+	"github.com/Free-cat/dynapins-server/internal/logger"
+	"github.com/Free-cat/dynapins-server/internal/server"
 )
 
 func main() {

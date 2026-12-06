@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"pinning-server/internal/cert"
+	"github.com/Free-cat/dynapins-server/internal/cert"
 )
 
 func decodeJWSPayload(t *testing.T, jws string) map[string]interface{} {

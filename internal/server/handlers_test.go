@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"pinning-server/internal/cert"
-	"pinning-server/internal/config"
-	"pinning-server/internal/models"
+	"github.com/Free-cat/dynapins-server/internal/cert"
+	"github.com/Free-cat/dynapins-server/internal/config"
+	"github.com/Free-cat/dynapins-server/internal/models"
 )
 
 func TestHandleGetPins_MethodNotAllowed(t *testing.T) {

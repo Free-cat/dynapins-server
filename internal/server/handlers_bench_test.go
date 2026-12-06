@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"pinning-server/internal/config"
+	"github.com/Free-cat/dynapins-server/internal/config"
 )
 
 // BenchmarkHandleGetPins benchmarks the /v1/pins endpoint

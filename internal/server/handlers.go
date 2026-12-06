@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"time"
 
-	"pinning-server/internal/crypto"
-	"pinning-server/internal/logger"
-	"pinning-server/internal/metrics"
-	"pinning-server/internal/models"
+	"github.com/Free-cat/dynapins-server/internal/crypto"
+	"github.com/Free-cat/dynapins-server/internal/logger"
+	"github.com/Free-cat/dynapins-server/internal/metrics"
+	"github.com/Free-cat/dynapins-server/internal/models"
 )
 
 // signingKey is one entry of the public signing-key set.

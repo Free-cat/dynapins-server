@@ -5,10 +5,10 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
-	"pinning-server/internal/cert"
-	"pinning-server/internal/config"
-	"pinning-server/internal/crypto"
-	"pinning-server/internal/domain"
+	"github.com/Free-cat/dynapins-server/internal/cert"
+	"github.com/Free-cat/dynapins-server/internal/config"
+	"github.com/Free-cat/dynapins-server/internal/crypto"
+	"github.com/Free-cat/dynapins-server/internal/domain"
 )
 
 // Server represents the HTTP server

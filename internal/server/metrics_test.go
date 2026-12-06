@@ -14,10 +14,10 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
-	"pinning-server/internal/cert"
-	"pinning-server/internal/config"
-	"pinning-server/internal/metrics"
-	"pinning-server/internal/models"
+	"github.com/Free-cat/dynapins-server/internal/cert"
+	"github.com/Free-cat/dynapins-server/internal/config"
+	"github.com/Free-cat/dynapins-server/internal/metrics"
+	"github.com/Free-cat/dynapins-server/internal/models"
 )
 
 // newRateLimitedTestServer builds a server with rate limiting enabled and a

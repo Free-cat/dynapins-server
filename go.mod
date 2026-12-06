@@ -1,4 +1,4 @@
-module pinning-server
+module github.com/Free-cat/dynapins-server
 
 go 1.25.3
 
