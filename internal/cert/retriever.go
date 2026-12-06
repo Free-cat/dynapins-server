@@ -9,6 +9,8 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"pinning-server/internal/metrics"
 )
 
 // CertRetriever is an interface for retrieving TLS certificates
@@ -16,6 +18,11 @@ import (
 type CertRetriever interface {
 	GetCertificates(domain string) ([]*x509.Certificate, error)
 }
+
+// FetchFunc retrieves the certificate chain for a domain. The default
+// implementation dials the domain over TLS; tests can substitute a fake to
+// exercise caching and metrics without touching the network.
+type FetchFunc func(domain string) ([]*x509.Certificate, error)
 
 // cacheEntry holds cached certificates with expiry
 type cacheEntry struct {
@@ -38,6 +45,10 @@ type Retriever struct {
 	// now is replaceable in tests to exercise expiry without sleeping.
 	now func() time.Time
 
+	// fetch retrieves the chain on a cache miss. It defaults to
+	// fetchCertificates; NewRetrieverWithFetcher replaces it in tests.
+	fetch FetchFunc
+
 	mu sync.RWMutex
 }
 
@@ -48,7 +59,14 @@ type Retriever struct {
 // the resolved config value). allowPrivateIPs disables the private/loopback
 // IP rejection and is intended only for development with ALLOW_IP_LITERALS.
 func NewRetriever(dialTimeout time.Duration, cacheTTL time.Duration, maxCacheEntries int, allowPrivateIPs bool) *Retriever {
-	return &Retriever{
+	return NewRetrieverWithFetcher(dialTimeout, cacheTTL, maxCacheEntries, allowPrivateIPs, nil)
+}
+
+// NewRetrieverWithFetcher is NewRetriever with a pluggable certificate fetch
+// implementation. A nil fetch selects the default TLS dialer. It exists so
+// tests can exercise the cache and metrics without network access.
+func NewRetrieverWithFetcher(dialTimeout time.Duration, cacheTTL time.Duration, maxCacheEntries int, allowPrivateIPs bool, fetch FetchFunc) *Retriever {
+	r := &Retriever{
 		dialTimeout:     dialTimeout,
 		cacheTTL:        cacheTTL,
 		maxCacheEntries: maxCacheEntries,
@@ -57,6 +75,12 @@ func NewRetriever(dialTimeout time.Duration, cacheTTL time.Duration, maxCacheEnt
 		lru:             list.New(),
 		now:             time.Now,
 	}
+	if fetch != nil {
+		r.fetch = fetch
+	} else {
+		r.fetch = r.fetchCertificates
+	}
+	return r
 }
 
 // GetCertificates retrieves the certificate chain for a domain
@@ -64,12 +88,16 @@ func NewRetriever(dialTimeout time.Duration, cacheTTL time.Duration, maxCacheEnt
 func (r *Retriever) GetCertificates(domain string) ([]*x509.Certificate, error) {
 	// Check cache if TTL is enabled (> 0)
 	if certs, ok := r.getCached(domain); ok {
+		metrics.CertCacheHits.Inc()
 		return certs, nil
 	}
 
 	// Cache miss or expired - retrieve certificates
-	certs, err := r.fetchCertificates(domain)
+	metrics.CertCacheMisses.Inc()
+
+	certs, err := r.fetch(domain)
 	if err != nil {
+		metrics.CertFetchErrors.Inc()
 		return nil, err
 	}
 

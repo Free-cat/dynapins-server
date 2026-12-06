@@ -298,6 +298,53 @@ func TestLoad_InvalidAdditionalPublicKeys(t *testing.T) {
 	}
 }
 
+func TestLoad_RateLimit(t *testing.T) {
+	privateKeyPEM := generateTestPrivateKeyPEM(t)
+
+	tests := []struct {
+		name      string
+		rps       string
+		burst     string
+		wantRPS   float64
+		wantBurst int
+		wantErr   bool
+	}{
+		{name: "defaults when unset", rps: "", burst: "", wantRPS: 20, wantBurst: 40},
+		{name: "custom values", rps: "5", burst: "10", wantRPS: 5, wantBurst: 10},
+		{name: "zero rps disables limiting", rps: "0", burst: "10", wantRPS: 0, wantBurst: 10},
+		{name: "negative rps disables limiting", rps: "-1", burst: "10", wantRPS: -1, wantBurst: 10},
+		{name: "zero burst derives from rps", rps: "5", burst: "0", wantRPS: 5, wantBurst: 5},
+		{name: "invalid rps errors", rps: "not-a-number", burst: "10", wantErr: true},
+		{name: "invalid burst errors", rps: "5", burst: "not-a-number", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("ALLOWED_DOMAINS", "example.com")
+			t.Setenv("PRIVATE_KEY_PEM", privateKeyPEM)
+			t.Setenv("RATE_LIMIT_RPS", tt.rps)
+			t.Setenv("RATE_LIMIT_BURST", tt.burst)
+
+			cfg, err := Load()
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("Expected error for RATE_LIMIT_RPS=%q RATE_LIMIT_BURST=%q", tt.rps, tt.burst)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Failed to load config: %v", err)
+			}
+			if cfg.RateLimitRPS != tt.wantRPS {
+				t.Errorf("Expected RateLimitRPS %v, got %v", tt.wantRPS, cfg.RateLimitRPS)
+			}
+			if cfg.RateLimitBurst != tt.wantBurst {
+				t.Errorf("Expected RateLimitBurst %d, got %d", tt.wantBurst, cfg.RateLimitBurst)
+			}
+		})
+	}
+}
+
 // generateTestPrivateKeyPEM returns a PKCS8-encoded ECDSA P-256 key in PEM form.
 func generateTestPrivateKeyPEM(t *testing.T) string {
 	t.Helper()

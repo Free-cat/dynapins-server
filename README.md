@@ -48,6 +48,9 @@ The server is configured entirely via environment variables for maximum flexibil
 | `CERT_DIAL_TIMEOUT` | Maximum time to wait when connecting to retrieve certificates | No | `10s` | `10s`, `15s`, `30s` |
 | `CERT_CACHE_TTL` | Certificate cache TTL (0 to disable caching) | No | `5m` | `5m`, `10m`, `0` (disabled) |
 | `CERT_CACHE_MAX_ENTRIES` | Maximum number of cached domains (LRU eviction) | No | `1024` | `512`, `1024`, `4096` |
+| **Rate Limiting** |
+| `RATE_LIMIT_RPS` | Per-client-IP requests per second on `/v1/pins` (≤ 0 disables the per-instance limiter) | No | `20` | `20`, `50`, `0` (disabled) |
+| `RATE_LIMIT_BURST` | Per-client-IP burst size on `/v1/pins` (non-positive derives a value from `RATE_LIMIT_RPS`) | No | `40` | `40`, `80` |
 | **Logging** |
 | `LOG_LEVEL` | Logging level (debug, info, warn, error) | No | `info` | `info`, `debug`, `error` |
 
@@ -255,6 +258,7 @@ Payload:
 - **400 Bad Request**: Missing or invalid `domain` parameter
 - **403 Forbidden**: Domain not in whitelist
 - **422 Unprocessable Entity**: Failed to retrieve certificate for domain
+- **429 Too Many Requests**: Per-client-IP rate limit exceeded (includes `Retry-After`)
 
 ### Health Check Endpoints
 
@@ -301,6 +305,54 @@ curl "http://localhost:8080/readiness"
   "reason": "crypto keys not initialized"
 }
 ```
+
+### Metrics
+
+**Endpoint:** `GET /metrics`
+
+Prometheus metrics are exposed in the standard text exposition format. This
+endpoint is not rate limited. Series (no domain names are used as labels, so
+cardinality stays bounded):
+
+| Metric | Type | Labels | Description |
+|--------|------|--------|-------------|
+| `dynapins_pins_requests_total` | counter | `status` | `/v1/pins` requests by HTTP status code |
+| `dynapins_pins_request_duration_seconds` | histogram | - | `/v1/pins` request duration |
+| `dynapins_cert_cache_hits_total` | counter | - | Certificate cache hits |
+| `dynapins_cert_cache_misses_total` | counter | - | Certificate cache misses (including uncached lookups) |
+| `dynapins_cert_fetch_errors_total` | counter | - | Certificate retrieval failures |
+| `dynapins_pins_rate_limited_total` | counter | - | `/v1/pins` requests rejected by the rate limiter |
+
+Example Prometheus scrape configuration:
+
+```yaml
+scrape_configs:
+  - job_name: dynapins
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["dynapins-server:8080"]
+```
+
+### Rate Limiting
+
+`/v1/pins` is limited with a token bucket per client IP (`RATE_LIMIT_RPS`,
+`RATE_LIMIT_BURST`). Over-limit requests receive `429` with a `Retry-After`
+header. `/health`, `/readiness` and `/metrics` are never limited so operators
+can still observe and restart a server under load.
+
+The client key is the host portion of `RemoteAddr`; `X-Forwarded-For` is not
+trusted, because it is attacker-controlled unless a trusted proxy rewrites it.
+
+> **This is a per-instance cap, not the primary defense.** Put a rate limiter
+> at the edge (ingress controller, load balancer or reverse proxy) to enforce a
+> global policy across all replicas. The in-process limiter only protects a
+> single instance's certificate cache and outbound dial budget. When the server
+> runs behind a proxy, the in-process limiter sees the proxy's address unless
+> the proxy is configured to preserve the client address and the server is
+> explicitly configured to trust it.
+
+Set `RATE_LIMIT_RPS=0` to disable the in-process limiter (for example when the
+proxy already enforces a limit).
 
 ## Documentation
 

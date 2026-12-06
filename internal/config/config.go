@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -43,6 +44,11 @@ type Config struct {
 	CertDialTimeout     time.Duration
 	CertCacheTTL        time.Duration
 	CertCacheMaxEntries int
+
+	// Rate limiting configuration for /v1/pins. A non-positive RateLimitRPS
+	// disables per-instance limiting.
+	RateLimitRPS   float64
+	RateLimitBurst int
 
 	// Logging configuration
 	LogLevel string
@@ -149,6 +155,27 @@ func Load() (*Config, error) {
 		cfg.CertCacheMaxEntries = 1024
 	}
 
+	// Rate limiting configuration (/v1/pins only). RATE_LIMIT_RPS <= 0
+	// disables the per-instance limiter; a proxy-level limit is still the
+	// primary defense.
+	cfg.RateLimitRPS, err = getEnvFloat("RATE_LIMIT_RPS", 20)
+	if err != nil {
+		return nil, fmt.Errorf("invalid RATE_LIMIT_RPS: %w", err)
+	}
+
+	cfg.RateLimitBurst, err = getEnvInt("RATE_LIMIT_BURST", 40)
+	if err != nil {
+		return nil, fmt.Errorf("invalid RATE_LIMIT_BURST: %w", err)
+	}
+	// A zero burst would reject every request; derive a safe burst from the
+	// configured rate instead.
+	if cfg.RateLimitRPS > 0 && cfg.RateLimitBurst <= 0 {
+		cfg.RateLimitBurst = int(math.Ceil(cfg.RateLimitRPS))
+		if cfg.RateLimitBurst < 1 {
+			cfg.RateLimitBurst = 1
+		}
+	}
+
 	// Logging configuration
 	cfg.LogLevel = getEnvString("LOG_LEVEL", "info")
 
@@ -171,6 +198,19 @@ func getEnvInt(key string, defaultValue int) (int, error) {
 		return defaultValue, nil
 	}
 	value, err := strconv.Atoi(valueStr)
+	if err != nil {
+		return 0, err
+	}
+	return value, nil
+}
+
+// getEnvFloat retrieves a floating-point environment variable with a default value
+func getEnvFloat(key string, defaultValue float64) (float64, error) {
+	valueStr := os.Getenv(key)
+	if valueStr == "" {
+		return defaultValue, nil
+	}
+	value, err := strconv.ParseFloat(valueStr, 64)
 	if err != nil {
 		return 0, err
 	}

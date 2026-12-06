@@ -3,6 +3,8 @@ package server
 import (
 	"net/http"
 
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+
 	"pinning-server/internal/cert"
 	"pinning-server/internal/config"
 	"pinning-server/internal/crypto"
@@ -11,11 +13,12 @@ import (
 
 // Server represents the HTTP server
 type Server struct {
-	config    *config.Config
-	validator *domain.Validator
-	retriever cert.CertRetriever
-	keyID     string
-	mux       *http.ServeMux
+	config      *config.Config
+	validator   *domain.Validator
+	retriever   cert.CertRetriever
+	keyID       string
+	mux         *http.ServeMux
+	rateLimiter *ipRateLimiter
 }
 
 // New creates a new HTTP server
@@ -32,18 +35,21 @@ func New(cfg *config.Config) *Server {
 // This is useful for testing with fake retrievers
 func NewWithRetriever(cfg *config.Config, retriever cert.CertRetriever) *Server {
 	s := &Server{
-		config:    cfg,
-		validator: domain.NewValidatorWithOptions(cfg.AllowedDomains, cfg.AllowIPLiterals),
-		retriever: retriever,
-		keyID:     crypto.GenerateKeyID(cfg.PublicKey),
-		mux:       http.NewServeMux(),
+		config:      cfg,
+		validator:   domain.NewValidatorWithOptions(cfg.AllowedDomains, cfg.AllowIPLiterals),
+		retriever:   retriever,
+		keyID:       crypto.GenerateKeyID(cfg.PublicKey),
+		mux:         http.NewServeMux(),
+		rateLimiter: newIPRateLimiter(cfg.RateLimitRPS, cfg.RateLimitBurst),
 	}
 
-	// Register routes
+	// Register routes. /metrics is not rate limited: it is an operator
+	// endpoint, scraped by Prometheus rather than by clients.
 	s.mux.HandleFunc("/v1/pins", s.handleGetPins)
 	s.mux.HandleFunc("/.well-known/dsp-signing-keys", s.handleSigningKeys)
 	s.mux.HandleFunc("/health", s.handleHealth)
 	s.mux.HandleFunc("/readiness", s.handleReadiness)
+	s.mux.Handle("/metrics", promhttp.Handler())
 
 	return s
 }

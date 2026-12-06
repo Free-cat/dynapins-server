@@ -39,6 +39,8 @@ func main() {
 		"cert_dial_timeout", cfg.CertDialTimeout.String(),
 		"cert_cache_ttl", cfg.CertCacheTTL.String(),
 		"cert_cache_max_entries", cfg.CertCacheMaxEntries,
+		"rate_limit_rps", cfg.RateLimitRPS,
+		"rate_limit_burst", cfg.RateLimitBurst,
 		"allow_ip_literals", cfg.AllowIPLiterals)
 
 	// Create HTTP server

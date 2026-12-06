@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"time"
 
 	"pinning-server/internal/crypto"
 	"pinning-server/internal/logger"
+	"pinning-server/internal/metrics"
 	"pinning-server/internal/models"
 )
 
@@ -30,9 +32,30 @@ type signingKeysResponse struct {
 func (s *Server) handleGetPins(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 
+	rec := newStatusRecorder(w)
+	defer func() {
+		metrics.PinsRequestsTotal.WithLabelValues(strconv.Itoa(rec.status)).Inc()
+		metrics.PinsRequestDuration.Observe(time.Since(start).Seconds())
+	}()
+
+	// Rate limit before doing any work. Only /v1/pins is limited; health,
+	// readiness and metrics must stay reachable during a flood.
+	if s.rateLimiter != nil {
+		if allowed, retryAfter := s.rateLimiter.allow(clientIP(r)); !allowed {
+			metrics.PinsRateLimited.Inc()
+			rec.Header().Set("Retry-After", strconv.Itoa(int(retryAfter.Seconds())))
+			writeError(rec, "Rate limit exceeded", http.StatusTooManyRequests)
+			logger.Warn("Request rate limited",
+				"method", r.Method,
+				"path", r.URL.Path,
+				"remote_addr", r.RemoteAddr)
+			return
+		}
+	}
+
 	// Only allow GET requests
 	if r.Method != http.MethodGet {
-		writeError(w, "Method not allowed", http.StatusMethodNotAllowed)
+		writeError(rec, "Method not allowed", http.StatusMethodNotAllowed)
 		logger.Info("Request completed",
 			"method", r.Method,
 			"path", r.URL.Path,
@@ -44,7 +67,7 @@ func (s *Server) handleGetPins(w http.ResponseWriter, r *http.Request) {
 	// Get domain from query parameter
 	domain := r.URL.Query().Get("domain")
 	if domain == "" {
-		writeError(w, "Missing required query parameter: domain", http.StatusBadRequest)
+		writeError(rec, "Missing required query parameter: domain", http.StatusBadRequest)
 		logger.Info("Request completed",
 			"method", r.Method,
 			"path", r.URL.Path,
@@ -56,7 +79,7 @@ func (s *Server) handleGetPins(w http.ResponseWriter, r *http.Request) {
 
 	// Validate domain format (basic validation for malformed domains)
 	if len(domain) == 0 || len(domain) > 253 {
-		writeError(w, "Invalid domain parameter", http.StatusBadRequest)
+		writeError(rec, "Invalid domain parameter", http.StatusBadRequest)
 		return
 	}
 
@@ -75,7 +98,7 @@ func (s *Server) handleGetPins(w http.ResponseWriter, r *http.Request) {
 	// Validate domain is in whitelist
 	if !s.validator.IsAllowed(domain) {
 		logger.Warn("Domain not in whitelist", "domain", domain)
-		writeError(w, "Domain not found in whitelist", http.StatusForbidden)
+		writeError(rec, "Domain not found in whitelist", http.StatusForbidden)
 		logger.Info("Request completed",
 			"method", r.Method,
 			"path", r.URL.Path,
@@ -90,7 +113,7 @@ func (s *Server) handleGetPins(w http.ResponseWriter, r *http.Request) {
 	certs, err := s.retriever.GetCertificates(domain)
 	if err != nil {
 		logger.Error("Failed to retrieve certificates", "domain", domain, "error", err)
-		writeError(w, "Failed to retrieve certificate for domain", http.StatusUnprocessableEntity)
+		writeError(rec, "Failed to retrieve certificate for domain", http.StatusUnprocessableEntity)
 		logger.Info("Request completed",
 			"method", r.Method,
 			"path", r.URL.Path,
@@ -122,7 +145,7 @@ func (s *Server) handleGetPins(w http.ResponseWriter, r *http.Request) {
 	)
 	if err != nil {
 		logger.Error("Failed to create JWS token", "domain", domain, "error", err)
-		writeError(w, "Failed to generate signed token", http.StatusInternalServerError)
+		writeError(rec, "Failed to generate signed token", http.StatusInternalServerError)
 		logger.Info("Request completed",
 			"method", r.Method,
 			"path", r.URL.Path,
@@ -139,10 +162,10 @@ func (s *Server) handleGetPins(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Write response. max-age lets caches reuse the signed set until it expires.
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", fmt.Sprintf("max-age=%d", int(ttl.Seconds())))
-	w.WriteHeader(http.StatusOK)
-	if err := json.NewEncoder(w).Encode(response); err != nil {
+	rec.Header().Set("Content-Type", "application/json")
+	rec.Header().Set("Cache-Control", fmt.Sprintf("max-age=%d", int(ttl.Seconds())))
+	rec.WriteHeader(http.StatusOK)
+	if err := json.NewEncoder(rec).Encode(response); err != nil {
 		logger.Error("Failed to encode response", "error", err)
 	}
 
