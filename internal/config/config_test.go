@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -346,6 +347,7 @@ func TestLoad_RateLimit(t *testing.T) {
 }
 
 // generateTestPrivateKeyPEM returns a PKCS8-encoded ECDSA P-256 key in PEM form.
+// generateTestPrivateKeyPEM returns a PKCS8-encoded ECDSA P-256 key in PEM form.
 func generateTestPrivateKeyPEM(t *testing.T) string {
 	t.Helper()
 
@@ -363,4 +365,34 @@ func generateTestPrivateKeyPEM(t *testing.T) string {
 		Type:  "PRIVATE KEY",
 		Bytes: privateKeyBytes,
 	}))
+}
+
+func TestLoad_PrivateKeyFromFile(t *testing.T) {
+	keyPEM := generateTestPrivateKeyPEM(t)
+	path := filepath.Join(t.TempDir(), "signing.pem")
+	if err := os.WriteFile(path, []byte(keyPEM), 0o600); err != nil {
+		t.Fatalf("failed to write key file: %v", err)
+	}
+
+	t.Setenv("PRIVATE_KEY_PEM", "")
+	t.Setenv("PRIVATE_KEY_FILE", path)
+	t.Setenv("ALLOWED_DOMAINS", "example.com")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() with PRIVATE_KEY_FILE failed: %v", err)
+	}
+	if cfg.PrivateKey == nil || cfg.PublicKey == nil {
+		t.Fatal("expected key pair to be loaded from file")
+	}
+}
+
+func TestLoad_MissingPrivateKeyFile(t *testing.T) {
+	t.Setenv("PRIVATE_KEY_PEM", "")
+	t.Setenv("PRIVATE_KEY_FILE", filepath.Join(t.TempDir(), "missing.pem"))
+	t.Setenv("ALLOWED_DOMAINS", "example.com")
+
+	if _, err := Load(); err == nil {
+		t.Fatal("expected an error for a missing PRIVATE_KEY_FILE")
+	}
 }

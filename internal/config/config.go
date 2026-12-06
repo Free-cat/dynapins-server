@@ -117,12 +117,26 @@ func Load() (*Config, error) {
 
 	privateKeyPEM := os.Getenv("PRIVATE_KEY_PEM")
 	if privateKeyPEM == "" {
-		return nil, errors.New("PRIVATE_KEY_PEM environment variable is required")
+		// Allow secret managers / Docker secrets / K8s mounts to provide the key
+		// as a file instead of an environment variable.
+		if path := os.Getenv("PRIVATE_KEY_FILE"); path != "" {
+			data, readErr := os.ReadFile(path)
+			if readErr != nil {
+				return nil, fmt.Errorf("failed to read PRIVATE_KEY_FILE: %w", readErr)
+			}
+			privateKeyPEM = string(data)
+			if privateKeyPEM == "" {
+				return nil, errors.New("PRIVATE_KEY_FILE is empty")
+			}
+		}
+	}
+	if privateKeyPEM == "" {
+		return nil, errors.New("PRIVATE_KEY_PEM or PRIVATE_KEY_FILE environment variable is required")
 	}
 
 	privateKey, err := parsePrivateKey(privateKeyPEM)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse PRIVATE_KEY_PEM: %w", err)
+		return nil, fmt.Errorf("failed to parse private key: %w", err)
 	}
 	cfg.PrivateKey = privateKey
 	cfg.PublicKey = &privateKey.PublicKey

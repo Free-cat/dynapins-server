@@ -101,6 +101,10 @@ func (r *Retriever) GetCertificates(domain string) ([]*x509.Certificate, error) 
 		return nil, err
 	}
 
+	if len(certs) > 0 {
+		metrics.CertExpiryDays.Observe(time.Until(certs[0].NotAfter).Hours() / 24)
+	}
+
 	// Store in cache if TTL is enabled
 	r.storeCached(domain, certs)
 

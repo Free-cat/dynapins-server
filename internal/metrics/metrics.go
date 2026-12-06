@@ -47,6 +47,15 @@ var (
 		Help: "Total number of certificate retrieval failures.",
 	})
 
+	// CertExpiryDays observes the remaining validity of the leaf certificate
+	// on each successful fetch. It has no domain label: bucket counts are enough
+	// to alert on certificates approaching expiry without unbounded cardinality.
+	CertExpiryDays = promauto.NewHistogram(prometheus.HistogramOpts{
+		Name:    "dynapins_cert_expiry_days",
+		Help:    "Remaining validity of the fetched leaf certificate, in days.",
+		Buckets: []float64{1, 3, 7, 14, 30, 60, 90, 180, 365},
+	})
+
 	// PinsRateLimited counts /v1/pins requests rejected by the per-IP limiter.
 	PinsRateLimited = promauto.NewCounter(prometheus.CounterOpts{
 		Name: "dynapins_pins_rate_limited_total",

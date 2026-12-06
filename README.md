@@ -41,7 +41,8 @@ The server is configured entirely via environment variables for maximum flexibil
 | **Domain & Security** |
 | `ALLOWED_DOMAINS` | Comma-separated list of domains and wildcards to allow | **Yes** | - | `"example.com,*.example.com,api.anotherexample.com"` |
 | `SIGNATURE_LIFETIME` | The validity period of the generated JWS signature | No | `1h` | `1h`, `30m`, `2h30m` |
-| `PRIVATE_KEY_PEM` | The PEM-encoded ECDSA P-256 private key for signing | **Yes** | - | `"-----BEGIN PRIVATE KEY-----..."` |
+| `PRIVATE_KEY_PEM` | The PEM-encoded ECDSA P-256 private key for signing | One of PEM/FILE | - | `"-----BEGIN PRIVATE KEY-----..."` |
+| `PRIVATE_KEY_FILE` | Path to a PEM key file (Docker secret, K8s mount, secret manager). Used when `PRIVATE_KEY_PEM` is empty | One of PEM/FILE | - | `/run/secrets/dynapins-signing-key` |
 | `ADDITIONAL_PUBLIC_KEYS` | JSON object mapping `kid` to base64-encoded SPKI public keys still trusted during rotation | No | `{}` | `{"a1b2c3d4":"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE..."}` |
 | `ALLOW_IP_LITERALS` | Allow IP addresses as domains (for development only) | No | `false` | `true`, `false` |
 | **Certificate Retrieval & Caching** |
@@ -321,6 +322,7 @@ cardinality stays bounded):
 | `dynapins_cert_cache_hits_total` | counter | - | Certificate cache hits |
 | `dynapins_cert_cache_misses_total` | counter | - | Certificate cache misses (including uncached lookups) |
 | `dynapins_cert_fetch_errors_total` | counter | - | Certificate retrieval failures |
+| `dynapins_cert_expiry_days` | histogram | - | Remaining validity of the fetched leaf certificate, in days |
 | `dynapins_pins_rate_limited_total` | counter | - | `/v1/pins` requests rejected by the rate limiter |
 
 Example Prometheus scrape configuration:
@@ -331,6 +333,16 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ["dynapins-server:8080"]
+```
+
+Ready-to-load alert rules live in
+[`deploy/prometheus/dynapins-alerts.yml`](deploy/prometheus/dynapins-alerts.yml):
+server down, 5xx error rate, certificate-fetch errors, rate limiting, p99 latency, low cache
+hit rate, and certificates close to expiry.
+
+```yaml
+rule_files:
+  - /etc/prometheus/dynapins-alerts.yml
 ```
 
 ### Rate Limiting

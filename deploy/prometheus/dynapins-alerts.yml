@@ -1,0 +1,94 @@
+# Prometheus alerting rules for Dynapins Server.
+#
+# Load with:
+#   rule_files:
+#     - /etc/prometheus/dynapins-alerts.yml
+#
+# The server exposes /metrics; see README.md for a scrape config.
+groups:
+  - name: dynapins
+    rules:
+      - alert: DynapinsDown
+        expr: up{job="dynapins"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Dynapins server is not scrapeable
+          description: The pin service has been down for more than 2 minutes. Clients will use cached pins until expiry.
+
+      - alert: DynapinsHighErrorRate
+        expr: |
+          (
+            sum(rate(dynapins_pins_requests_total{status=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(dynapins_pins_requests_total[5m])), 1e-9)
+          ) > 0.05
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: More than 5% of pin requests fail with 5xx
+          description: Signing or certificate retrieval is failing. Check server logs and the signing key.
+
+      - alert: DynapinsCertFetchErrors
+        expr: rate(dynapins_cert_fetch_errors_total[5m]) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Certificate retrieval errors are elevated
+          description: The server cannot reach or verify upstream TLS certificates.
+
+      - alert: DynapinsRateLimitedTraffic
+        expr: rate(dynapins_pins_rate_limited_total[5m]) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Clients are being rate limited
+          description: Either a client is misbehaving or RATE_LIMIT_RPS is too low for legitimate traffic.
+
+      - alert: DynapinsHighLatency
+        expr: |
+          histogram_quantile(
+            0.99,
+            sum(rate(dynapins_pins_request_duration_seconds_bucket[5m])) by (le)
+          ) > 0.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: p99 pin request latency above 500 ms
+          description: Certificate fetches are slow (network/DNS) or the instance is saturated.
+
+      - alert: DynapinsLowCacheHitRate
+        expr: |
+          (
+            sum(rate(dynapins_cert_cache_hits_total[15m]))
+            /
+            clamp_min(
+              sum(rate(dynapins_cert_cache_hits_total[15m]))
+              + sum(rate(dynapins_cert_cache_misses_total[15m])),
+              1e-9
+            )
+          ) < 0.5
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: Certificate cache hit rate below 50%
+          description: CERT_CACHE_TTL may be too short or the request mix is dominated by unique domains.
+
+      - alert: DynapinsCertificateExpiring
+        expr: |
+          histogram_quantile(
+            0.10,
+            sum(rate(dynapins_cert_expiry_days_bucket[1h])) by (le)
+          ) < 7
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: Fetched leaf certificates are close to expiry
+          description: At least 10% of recent fetches returned a certificate valid for less than 7 days.
