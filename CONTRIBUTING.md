@@ -92,10 +92,12 @@ Documentation is crucial! You can help by:
    go mod download
    ```
 
-5. **Generate test keys:**
+5. **Generate test keys (ECDSA P-256):**
    ```bash
-   openssl genpkey -algorithm ED25519 -out private_key.pem
-   openssl pkey -in private_key.pem -pubout -out public_key.pem
+   # Generate a P-256 private key (SEC1), then convert it to PKCS#8 for the server
+   openssl ecparam -genkey -name prime256v1 -noout -out private_key.sec1.pem
+   openssl pkcs8 -topk8 -nocrypt -in private_key.sec1.pem -out private_key.pem
+   openssl ec -in private_key.pem -pubout -out public_key.pem
    ```
 
 6. **Run tests:**

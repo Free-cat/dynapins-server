@@ -18,8 +18,13 @@ info:
     JWS signatures that clients must verify using the server's public key.
     
     ## Rate Limiting
-    Rate limiting should be implemented at the infrastructure level (reverse proxy, API gateway).
-  version: 0.2.0
+    `/v1/pins` applies a per-instance, per-client-IP token bucket (`RATE_LIMIT_RPS`,
+    `RATE_LIMIT_BURST`) and returns `429` with `Retry-After` when exceeded. Behind a
+    proxy, configure `TRUSTED_PROXY_CIDRS` so `X-Forwarded-For` is honored; the
+    header is walked right-to-left and the first untrusted hop is used. Set
+    `RATE_LIMIT_RPS=0` when an edge limiter enforces the global policy. For example,
+    100k clients refreshing hourly average roughly 28 rps.
+  version: 0.3.0
   contact:
     name: Dynapins Team
     url: https://github.com/Free-cat/dynapins-server
@@ -51,8 +56,12 @@ paths:
         Retrieves TLS certificate pins for the specified domain. Returns a JWS-signed response
         containing base64-encoded SHA-256 hashes of certificate Subject Public Key Info (SPKI).
         
-        The domain must be in the server's whitelist. Optionally includes backup pins from
-        intermediate certificates for certificate rotation scenarios.
+        The domain must be in the server's whitelist. The response always includes the leaf
+        pin and, when the chain provides one, the intermediate pin as a rotation backup.
+        Clients must authorize on the leaf pin only. Use `fallback=1` to sign with the
+        long-lived `FALLBACK_LIFETIME` for baking pins into an app.
+        
+        Token and `Cache-Control` lifetimes never outlive the leaf certificate.
       operationId: getCertificatePins
       parameters:
         - name: domain
@@ -70,20 +79,19 @@ paths:
             subdomain:
               value: api.example.com
               summary: Subdomain
-        - name: include-backup-pins
+        - name: fallback
           in: query
           required: false
-          description: Include backup pin from intermediate certificate
+          description: |
+            Sign with the long-lived `FALLBACK_LIFETIME` instead of `SIGNATURE_LIFETIME`.
+            Accepts `1` or `true`.
           schema:
-            type: boolean
-            default: false
+            type: string
+            enum: ["1", "true"]
           examples:
-            without_backup:
-              value: false
-              summary: Primary pin only (default)
-            with_backup:
-              value: true
-              summary: Include backup pin
+            fallback:
+              value: "1"
+              summary: Long-lived token for baking into an app
       responses:
         '200':
           description: Successfully retrieved certificate pins
@@ -92,14 +100,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/PinsResponse'
               examples:
-                primary_only:
-                  summary: Primary pin only
+                standard:
+                  summary: Standard short-lived token
                   value:
-                    jws: "eyJhbGciOiJFUzI1NiIsImtpZCI6ImExYjJjM2Q0In0.eyJkb21haW4iOiJleGFtcGxlLmNvbSIsInBpbnMiOlsiYjdmM2U2YTFjMmQzZTRmNWE2YjdjOGQ5ZTBmMWEyYjNjNGQ1ZTZmN2E4YjljMGQxZTJmM2E0YjVjNmQ3ZThmOSJdLCJpYXQiOjE3Mjk1ODg4MDAsImV4cCI6MTcyOTU5MjQwMCwidHRsX3NlY29uZHMiOjM2MDB9.MEQCIG3..."
-                with_backup:
-                  summary: With backup pin
+                    jws: "eyJhbGciOiJFUzI1NiIsImtpZCI6ImExYjJjM2Q0In0.eyJkb21haW4iOiJleGFtcGxlLmNvbSIsInBpbnMiOlsiYXY4UTEwblBQMWQzRmV0azJ1SUNyNDVsU20wMytYTjFiQzZtY01jd212ST0iXSwiaWF0IjoxNzI5NTg4ODAwLCJleHAiOjE3Mjk1OTI0MDAsInR0bF9zZWNvbmRzIjozNjAwfQ.MEQCIG3..."
+                fallback:
+                  summary: Long-lived fallback token
                   value:
-                    jws: "eyJhbGciOiJFUzI1NiIsImtpZCI6ImExYjJjM2Q0In0.eyJkb21haW4iOiJleGFtcGxlLmNvbSIsInBpbnMiOlsiYjdmM2U2YTFjMmQzZTRmNWE2YjdjOGQ5ZTBmMWEyYjNjNGQ1ZTZmN2E4YjljMGQxZTJmM2E0YjVjNmQ3ZThmOSIsImM4ZDRlNWY2YTdiOGM5ZDBkMWUyZjNhNGI1YzZkN2U4ZjlhMGIxYzJkM2U0ZjVhNmI3Il0sImlhdCI6MTcyOTU4ODgwMCwiZXhwIjoxNzI5NTkyNDAwLCJ0dGxfc2Vjb25kcyI6MzYwMH0.MEQCIG3..."
+                    jws: "eyJhbGciOiJFUzI1NiIsImtpZCI6ImExYjJjM2Q0In0.eyJkb21haW4iOiJleGFtcGxlLmNvbSIsInBpbnMiOlsiYXY4UTEwblBQMWQzRmV0azJ1SUNyNDVsU20wMytYTjFiQzZtY01jd212ST0iXSwiaWF0IjoxNzI5NTg4ODAwLCJleHAiOjE3MzIxODA4MDAsInR0bF9zZWNvbmRzIjoyNTkyMDAwfQ.MEQCIG3..."
         '400':
           description: Bad request - missing or invalid domain parameter
           content:
@@ -136,7 +144,7 @@ paths:
                 error: "Method not allowed"
                 code: 405
         '422':
-          description: Unprocessable entity - failed to retrieve certificate
+          description: Unprocessable entity - certificate retrieval failed, or the leaf expires too soon to issue a token
           content:
             application/json:
               schema:
@@ -144,6 +152,20 @@ paths:
               example:
                 error: "Failed to retrieve certificate for domain"
                 code: 422
+        '429':
+          description: Rate limit exceeded (per-client-IP token bucket)
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: "Rate limit exceeded"
+                code: 429
         '500':
           description: Internal server error - failed to generate JWS token
           content:
@@ -251,7 +273,7 @@ components:
             - Header: Algorithm (ES256) and Key ID
             - Payload: Domain, pins array, issued at (iat), expiration (exp), TTL
             - Signature: ECDSA signature
-          example: "eyJhbGciOiJFUzI1NiIsImtpZCI6ImExYjJjM2Q0In0.eyJkb21haW4iOiJleGFtcGxlLmNvbSIsInBpbnMiOlsiYjdmM2U2YTFjMmQzZTRmNWE2YjdjOGQ5ZTBmMWEyYjNjNGQ1ZTZmN2E4YjljMGQxZTJmM2E0YjVjNmQ3ZThmOSJdLCJpYXQiOjE3Mjk1ODg4MDAsImV4cCI6MTcyOTU5MjQwMCwidHRsX3NlY29uZHMiOjM2MDB9.MEQCIG3..."
+          example: "eyJhbGciOiJFUzI1NiIsImtpZCI6ImExYjJjM2Q0In0.eyJkb21haW4iOiJleGFtcGxlLmNvbSIsInBpbnMiOlsiYXY4UTEwblBQMWQzRmV0azJ1SUNyNDVsU20wMytYTjFiQzZtY01jd212ST0iXSwiaWF0IjoxNzI5NTg4ODAwLCJleHAiOjE3Mjk1OTI0MDAsInR0bF9zZWNvbmRzIjozNjAwfQ.MEQCIG3..."
 
     JWSPayload:
       type: object
@@ -271,15 +293,16 @@ components:
         pins:
           type: array
           description: |
-            Array of base64-encoded SHA-256 hashes of certificate SPKI.
-            - First pin: Leaf certificate
-            - Second pin (if included): Intermediate certificate (backup)
+            Array of base64-encoded SHA-256 hashes of certificate SPKI (44 characters,
+            including the trailing `=`).
+            - First pin: Leaf certificate. Clients authorize on this pin only.
+            - Second pin (when present): Intermediate certificate, a rotation backup.
           items:
             type: string
-            format: base64
+            format: byte
           example:
-            - "b7f3e6a1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9"
-            - "c8d4e5f6a7b8c9d0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7"
+            - "av8Q10nPP1d3Fetk2uICr45lSm03+XN1bC6mcMcwmvI="
+            - "E0+x6sm5mA6DBcg70wnqETd3CvfwBFCMgB0R0kwvI4Y="
         iat:
           type: integer
           description: Issued at timestamp (Unix epoch seconds)

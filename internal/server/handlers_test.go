@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -388,6 +389,42 @@ func TestHandleGetPins_RetrieverErrors(t *testing.T) {
 				t.Errorf("Expected error code %d, got %d", tt.expectedStatus, errorResp.Code)
 			}
 		})
+	}
+}
+
+// TestNew_AllowIPLiteralsDoesNotAllowPrivateIPs guards the split between the
+// validator flag (ALLOW_IP_LITERALS) and the SSRF flag (ALLOW_PRIVATE_IPS).
+func TestNew_AllowIPLiteralsDoesNotAllowPrivateIPs(t *testing.T) {
+	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("Failed to generate key: %v", err)
+	}
+
+	cfg := &config.Config{
+		Port:              8080,
+		AllowedDomains:    []string{"127.0.0.1"},
+		SignatureLifetime: 1 * time.Hour,
+		FallbackLifetime:  48 * time.Hour,
+		PrivateKey:        privateKey,
+		PublicKey:         &privateKey.PublicKey,
+		CertDialTimeout:   100 * time.Millisecond,
+		AllowIPLiterals:   true,  // validator may accept IP literals...
+		AllowPrivateIPs:   false, // ...but the retriever must still reject private IPs
+		LogLevel:          "error",
+	}
+
+	srv := New(cfg)
+	retriever, ok := srv.retriever.(*cert.Retriever)
+	if !ok {
+		t.Fatalf("expected *cert.Retriever, got %T", srv.retriever)
+	}
+
+	_, err = retriever.GetCertificates(context.Background(), "127.0.0.1")
+	if err == nil {
+		t.Fatal("expected private IP to be rejected")
+	}
+	if !strings.Contains(err.Error(), "disallowed address") {
+		t.Fatalf("expected disallowed-address error, got: %v", err)
 	}
 }
 

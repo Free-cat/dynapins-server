@@ -89,7 +89,7 @@ lint: fmt vet
 # Build Docker image
 docker-build:
 	@echo "Building Docker image..."
-	@docker build -t $(IMAGE_NAME):$(VERSION) .
+	@docker build --build-arg VERSION=$(VERSION) -t $(IMAGE_NAME):$(VERSION) .
 	@docker tag $(IMAGE_NAME):$(VERSION) $(IMAGE_NAME):latest
 	@echo "✓ Built: $(IMAGE_NAME):$(VERSION)"
 

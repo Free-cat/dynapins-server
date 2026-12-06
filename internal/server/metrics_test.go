@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -139,7 +140,7 @@ func TestCertCacheMetrics_AcrossTwoRequests(t *testing.T) {
 		time.Minute,
 		16,
 		true,
-		func(domain string) ([]*x509.Certificate, error) {
+		func(_ context.Context, _ string) ([]*x509.Certificate, error) {
 			fetchCalls++
 			return []*x509.Certificate{certificate}, nil
 		},

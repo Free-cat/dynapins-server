@@ -5,6 +5,7 @@ go 1.26.1
 require (
 	github.com/lestrrat-go/jwx/v2 v2.1.6
 	github.com/prometheus/client_golang v1.24.1
+	golang.org/x/sync v0.21.0
 	golang.org/x/time v0.14.0
 )
 

@@ -4,6 +4,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,10 +16,9 @@ import (
 // (ingress controller, load balancer or reverse proxy) that applies a global
 // policy across all replicas; this limiter only bounds the traffic that
 // reaches a single process and protects its cache and outbound dial budget.
-// Because it keys on r.RemoteAddr, it also only sees the proxy's address when
-// the server sits behind a proxy unless the proxy passes the client address
-// through and the server is configured to trust it. X-Forwarded-For is
-// intentionally not trusted here.
+// The client key is derived from RemoteAddr unless the peer is one of the
+// configured trusted proxies, in which case X-Forwarded-For is walked from the
+// right (the closest hop) to the left to find the first untrusted address.
 
 const (
 	// maxTrackedClients caps the per-IP limiter map so a spoofed/client-heavy
@@ -139,11 +139,75 @@ func (l *ipRateLimiter) evictOldestLocked() {
 }
 
 // clientIP extracts the client address from a request. The host portion of
-// RemoteAddr is used and X-Forwarded-For is deliberately ignored: the header
-// is attacker-controlled unless a trusted proxy strips and rewrites it.
-func clientIP(r *http.Request) string {
+// RemoteAddr is used unless the peer is inside one of the trusted proxy CIDRs.
+// For a trusted peer, X-Forwarded-For is walked right-to-left (closest hop
+// first), skipping trusted proxy addresses, and the first untrusted address is
+// returned. Malformed or unusable headers fall back to RemoteAddr. An
+// untrusted peer ignores X-Forwarded-For entirely because it is
+// attacker-controlled.
+func clientIP(r *http.Request, trusted []*net.IPNet) string {
+	remoteHost := r.RemoteAddr
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		return host
+		remoteHost = host
+	} else if ip, ok := parseForwardedIP(r.RemoteAddr); ok {
+		// Tolerate a bare host (no port), which is otherwise a valid peer.
+		remoteHost = ip.String()
+	} else {
+		// Unusable RemoteAddr: there is nothing safe to fall back to.
+		return r.RemoteAddr
 	}
-	return r.RemoteAddr
+
+	peerIP := net.ParseIP(remoteHost)
+	if peerIP == nil || !ipInNetworks(peerIP, trusted) {
+		return remoteHost
+	}
+
+	forwarded := r.Header.Get("X-Forwarded-For")
+	if forwarded == "" {
+		return remoteHost
+	}
+
+	hops := strings.Split(forwarded, ",")
+	for i := len(hops) - 1; i >= 0; i-- {
+		hop, ok := parseForwardedIP(hops[i])
+		if !ok {
+			// A malformed hop makes the whole chain untrustworthy.
+			return remoteHost
+		}
+		if ipInNetworks(hop, trusted) {
+			continue
+		}
+		return hop.String()
+	}
+
+	return remoteHost
+}
+
+// ipInNetworks reports whether ip falls inside any of networks.
+func ipInNetworks(ip net.IP, networks []*net.IPNet) bool {
+	for _, network := range networks {
+		if network != nil && network.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// parseForwardedIP parses one X-Forwarded-For hop. It accepts bare addresses,
+// bracketed IPv6 addresses and host:port forms.
+func parseForwardedIP(raw string) (net.IP, bool) {
+	hop := strings.TrimSpace(raw)
+	if hop == "" {
+		return nil, false
+	}
+	if host, _, err := net.SplitHostPort(hop); err == nil {
+		hop = host
+	}
+	hop = strings.TrimPrefix(hop, "[")
+	hop = strings.TrimSuffix(hop, "]")
+	ip := net.ParseIP(hop)
+	if ip == nil {
+		return nil, false
+	}
+	return ip, true
 }

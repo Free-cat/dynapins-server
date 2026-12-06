@@ -8,8 +8,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -394,5 +396,168 @@ func TestLoad_MissingPrivateKeyFile(t *testing.T) {
 
 	if _, err := Load(); err == nil {
 		t.Fatal("expected an error for a missing PRIVATE_KEY_FILE")
+	}
+}
+
+func TestLoad_TrustedProxyCIDRs(t *testing.T) {
+	privateKeyPEM := generateTestPrivateKeyPEM(t)
+
+	t.Run("default empty", func(t *testing.T) {
+		t.Setenv("ALLOWED_DOMAINS", "example.com")
+		t.Setenv("PRIVATE_KEY_PEM", privateKeyPEM)
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load() failed: %v", err)
+		}
+		if len(cfg.TrustedProxyCIDRs) != 0 {
+			t.Errorf("expected no trusted proxies by default, got %d", len(cfg.TrustedProxyCIDRs))
+		}
+	})
+
+	t.Run("parsed", func(t *testing.T) {
+		t.Setenv("ALLOWED_DOMAINS", "example.com")
+		t.Setenv("PRIVATE_KEY_PEM", privateKeyPEM)
+		t.Setenv("TRUSTED_PROXY_CIDRS", " 10.0.0.0/8 , 192.168.0.0/16 ,, ")
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load() failed: %v", err)
+		}
+		if len(cfg.TrustedProxyCIDRs) != 2 {
+			t.Fatalf("expected 2 trusted networks, got %d", len(cfg.TrustedProxyCIDRs))
+		}
+		if !cfg.TrustedProxyCIDRs[0].Contains(net.ParseIP("10.1.2.3")) {
+			t.Error("expected 10.0.0.0/8 to contain 10.1.2.3")
+		}
+		if !cfg.TrustedProxyCIDRs[1].Contains(net.ParseIP("192.168.9.9")) {
+			t.Error("expected 192.168.0.0/16 to contain 192.168.9.9")
+		}
+	})
+
+	t.Run("invalid", func(t *testing.T) {
+		t.Setenv("ALLOWED_DOMAINS", "example.com")
+		t.Setenv("PRIVATE_KEY_PEM", privateKeyPEM)
+		t.Setenv("TRUSTED_PROXY_CIDRS", "10.0.0.0/8,not-a-cidr")
+
+		if _, err := Load(); err == nil {
+			t.Fatal("expected an error for invalid TRUSTED_PROXY_CIDRS")
+		}
+	})
+}
+
+func TestLoad_AllowPrivateIPs(t *testing.T) {
+	privateKeyPEM := generateTestPrivateKeyPEM(t)
+
+	t.Run("default false", func(t *testing.T) {
+		t.Setenv("ALLOWED_DOMAINS", "example.com")
+		t.Setenv("PRIVATE_KEY_PEM", privateKeyPEM)
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load() failed: %v", err)
+		}
+		if cfg.AllowPrivateIPs {
+			t.Error("expected AllowPrivateIPs to default to false")
+		}
+	})
+
+	t.Run("enabled", func(t *testing.T) {
+		t.Setenv("ALLOWED_DOMAINS", "example.com")
+		t.Setenv("PRIVATE_KEY_PEM", privateKeyPEM)
+		t.Setenv("ALLOW_PRIVATE_IPS", "true")
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load() failed: %v", err)
+		}
+		if !cfg.AllowPrivateIPs {
+			t.Error("expected AllowPrivateIPs to be true")
+		}
+	})
+}
+
+func TestLoad_RejectsNonPositiveLifetimes(t *testing.T) {
+	privateKeyPEM := generateTestPrivateKeyPEM(t)
+
+	tests := []struct {
+		name string
+		env  string
+		val  string
+	}{
+		{name: "signature zero", env: "SIGNATURE_LIFETIME", val: "0"},
+		{name: "signature negative", env: "SIGNATURE_LIFETIME", val: "-1h"},
+		{name: "fallback zero", env: "FALLBACK_LIFETIME", val: "0s"},
+		{name: "fallback negative", env: "FALLBACK_LIFETIME", val: "-30m"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("ALLOWED_DOMAINS", "example.com")
+			t.Setenv("PRIVATE_KEY_PEM", privateKeyPEM)
+			t.Setenv(tt.env, tt.val)
+
+			if _, err := Load(); err == nil {
+				t.Fatalf("expected error for %s=%s", tt.env, tt.val)
+			}
+		})
+	}
+}
+
+func TestLoad_RejectsP384PrivateKey(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatalf("Failed to generate P-384 key: %v", err)
+	}
+
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatalf("Failed to marshal PKCS8 key: %v", err)
+	}
+	sec1, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatalf("Failed to marshal SEC1 key: %v", err)
+	}
+
+	tests := []struct {
+		name string
+		pem  string
+	}{
+		{
+			name: "pkcs8",
+			pem:  string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8})),
+		},
+		{
+			name: "sec1",
+			pem:  string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: sec1})),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("ALLOWED_DOMAINS", "example.com")
+			t.Setenv("PRIVATE_KEY_PEM", tt.pem)
+
+			_, err := Load()
+			if err == nil {
+				t.Fatal("expected P-384 key to be rejected")
+			}
+			if !strings.Contains(err.Error(), "P-256") {
+				t.Errorf("expected error to mention P-256, got: %v", err)
+			}
+		})
+	}
+}
+
+func TestLoad_AcceptsP256PrivateKey(t *testing.T) {
+	t.Setenv("ALLOWED_DOMAINS", "example.com")
+	t.Setenv("PRIVATE_KEY_PEM", generateTestPrivateKeyPEM(t))
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() failed for a P-256 key: %v", err)
+	}
+	if cfg.PrivateKey == nil || cfg.PrivateKey.Curve != elliptic.P256() {
+		t.Fatal("expected a P-256 private key")
 	}
 }

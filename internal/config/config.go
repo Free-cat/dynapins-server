@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -34,6 +35,9 @@ type Config struct {
 	PrivateKey        *ecdsa.PrivateKey
 	PublicKey         *ecdsa.PublicKey
 	AllowIPLiterals   bool
+	// AllowPrivateIPs disables private/loopback address rejection during
+	// certificate retrieval. Development only: it defeats the SSRF guard.
+	AllowPrivateIPs bool
 
 	// AdditionalPublicKeys maps kid -> base64-encoded SPKI public key.
 	// These keys are still trusted during a rotation; the active signing key
@@ -49,6 +53,11 @@ type Config struct {
 	// disables per-instance limiting.
 	RateLimitRPS   float64
 	RateLimitBurst int
+
+	// TrustedProxyCIDRs lists proxy networks whose X-Forwarded-For header is
+	// trusted when deriving the rate-limiting client IP. Empty means XFF is
+	// always ignored.
+	TrustedProxyCIDRs []*net.IPNet
 
 	// Logging configuration
 	LogLevel string
@@ -109,10 +118,16 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid SIGNATURE_LIFETIME: %w", err)
 	}
+	if cfg.SignatureLifetime <= 0 {
+		return nil, fmt.Errorf("SIGNATURE_LIFETIME must be positive, got %s", cfg.SignatureLifetime)
+	}
 
 	cfg.FallbackLifetime, err = getEnvDuration("FALLBACK_LIFETIME", 720*time.Hour)
 	if err != nil {
 		return nil, fmt.Errorf("invalid FALLBACK_LIFETIME: %w", err)
+	}
+	if cfg.FallbackLifetime <= 0 {
+		return nil, fmt.Errorf("FALLBACK_LIFETIME must be positive, got %s", cfg.FallbackLifetime)
 	}
 
 	privateKeyPEM := os.Getenv("PRIVATE_KEY_PEM")
@@ -142,6 +157,12 @@ func Load() (*Config, error) {
 	cfg.PublicKey = &privateKey.PublicKey
 
 	cfg.AllowIPLiterals = getEnvBool("ALLOW_IP_LITERALS", false)
+	cfg.AllowPrivateIPs = getEnvBool("ALLOW_PRIVATE_IPS", false)
+
+	cfg.TrustedProxyCIDRs, err = parseTrustedProxyCIDRs(os.Getenv("TRUSTED_PROXY_CIDRS"))
+	if err != nil {
+		return nil, fmt.Errorf("invalid TRUSTED_PROXY_CIDRS: %w", err)
+	}
 
 	cfg.AdditionalPublicKeys, err = parseAdditionalPublicKeys(os.Getenv("ADDITIONAL_PUBLIC_KEYS"))
 	if err != nil {
@@ -303,6 +324,30 @@ func parseAdditionalPublicKeys(raw string) (map[string]string, error) {
 	return keys, nil
 }
 
+// parseTrustedProxyCIDRs parses TRUSTED_PROXY_CIDRS, a comma-separated list of
+// CIDR blocks. Unset/empty means no proxy is trusted and X-Forwarded-For is
+// always ignored.
+func parseTrustedProxyCIDRs(raw string) ([]*net.IPNet, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+
+	var networks []*net.IPNet
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		_, network, err := net.ParseCIDR(entry)
+		if err != nil {
+			return nil, fmt.Errorf("%q is not a valid CIDR: %w", entry, err)
+		}
+		networks = append(networks, network)
+	}
+	return networks, nil
+}
+
 // parsePrivateKey parses an ECDSA P-256 private key from PEM format
 func parsePrivateKey(pemData string) (*ecdsa.PrivateKey, error) {
 	block, _ := pem.Decode([]byte(pemData))
@@ -313,17 +358,32 @@ func parsePrivateKey(pemData string) (*ecdsa.PrivateKey, error) {
 	// Try parsing as PKCS8 (preferred format)
 	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err == nil {
-		if ecdsaKey, ok := key.(*ecdsa.PrivateKey); ok {
-			return ecdsaKey, nil
+		ecdsaKey, ok := key.(*ecdsa.PrivateKey)
+		if !ok {
+			return nil, errors.New("private key is not ECDSA")
 		}
-		return nil, errors.New("private key is not ECDSA")
+		if ecdsaKey.Curve != elliptic.P256() {
+			return nil, fmt.Errorf("private key curve %q is not supported: ECDSA P-256 required", curveName(ecdsaKey))
+		}
+		return ecdsaKey, nil
 	}
 
 	// Try parsing as SEC1 EC private key
 	ecKey, err := x509.ParseECPrivateKey(block.Bytes)
 	if err == nil {
+		if ecKey.Curve != elliptic.P256() {
+			return nil, fmt.Errorf("private key curve %q is not supported: ECDSA P-256 required", curveName(ecKey))
+		}
 		return ecKey, nil
 	}
 
 	return nil, fmt.Errorf("unsupported private key format (expected ECDSA P-256): %w", err)
+}
+
+// curveName returns a readable curve name for error messages.
+func curveName(key *ecdsa.PrivateKey) string {
+	if key == nil || key.Curve == nil || key.Curve.Params() == nil {
+		return "unknown"
+	}
+	return key.Curve.Params().Name
 }

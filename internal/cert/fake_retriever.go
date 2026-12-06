@@ -1,6 +1,7 @@
 package cert
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -35,7 +36,7 @@ func (f *FakeRetriever) SetError(err error) {
 }
 
 // GetCertificates implements CertRetriever interface
-func (f *FakeRetriever) GetCertificates(domain string) ([]*x509.Certificate, error) {
+func (f *FakeRetriever) GetCertificates(_ context.Context, domain string) ([]*x509.Certificate, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -50,6 +51,13 @@ func (f *FakeRetriever) GetCertificates(domain string) ([]*x509.Certificate, err
 
 // GenerateTestCertificate creates a self-signed certificate for testing
 func GenerateTestCertificate(commonName string) (*x509.Certificate, error) {
+	now := time.Now()
+	return GenerateTestCertificateWithValidity(commonName, now, now.Add(24*time.Hour))
+}
+
+// GenerateTestCertificateWithValidity creates a self-signed certificate with
+// explicit validity bounds for testing expiry-sensitive behavior.
+func GenerateTestCertificateWithValidity(commonName string, notBefore, notAfter time.Time) (*x509.Certificate, error) {
 	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
@@ -61,8 +69,8 @@ func GenerateTestCertificate(commonName string) (*x509.Certificate, error) {
 			Organization: []string{"Test Org"},
 			CommonName:   commonName,
 		},
-		NotBefore:             time.Now(),
-		NotAfter:              time.Now().Add(24 * time.Hour),
+		NotBefore:             notBefore,
+		NotAfter:              notAfter,
 		KeyUsage:              x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,

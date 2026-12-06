@@ -47,7 +47,8 @@ All configuration is done via environment variables:
 | `PORT` | No | `8080` | Server port |
 | `ALLOWED_DOMAINS` | **Yes** | - | Comma-separated domains (supports wildcards) |
 | `PRIVATE_KEY_PEM` | **Yes** | - | ECDSA P-256 private key (PEM format) |
-| `SIGNATURE_LIFETIME` | No | `1h` | JWS signature validity period |
+| `SIGNATURE_LIFETIME` | No | `1h` | JWS signature validity period (capped by leaf expiry) |
+| `FALLBACK_LIFETIME` | No | `720h` | Signature validity for `?fallback=1` (capped by leaf expiry) |
 | `READ_TIMEOUT` | No | `10s` | HTTP read timeout |
 | `WRITE_TIMEOUT` | No | `10s` | HTTP write timeout |
 | `READ_HEADER_TIMEOUT` | No | `5s` | Read header timeout (Slowloris protection) |
@@ -55,18 +56,21 @@ All configuration is done via environment variables:
 | `CERT_DIAL_TIMEOUT` | No | `10s` | TLS connection timeout |
 | `CERT_CACHE_TTL` | No | `5m` | Certificate cache TTL (0 to disable) |
 | `CERT_CACHE_MAX_ENTRIES` | No | `1024` | Max cached domains (LRU eviction) |
-| `ALLOW_IP_LITERALS` | No | `false` | Allow IP addresses (dev only) |
+| `ALLOW_IP_LITERALS` | No | `false` | Allow IP addresses as request domains (dev only) |
+| `ALLOW_PRIVATE_IPS` | No | `false` | **Dev only:** allow private/loopback destinations (disables SSRF guard) |
+| `RATE_LIMIT_RPS` | No | `20` | Per-IP rps on `/v1/pins` (0 disables) |
+| `TRUSTED_PROXY_CIDRS` | No | - | Proxy CIDRs whose `X-Forwarded-For` is trusted |
 | `LOG_LEVEL` | No | `info` | Log level (debug/info/warn/error) |
 
 ## API Endpoints
 
 ### Get Certificate Pins
 ```bash
-# Get primary pin only
+# Get a standard short-lived signed pin set
 GET /v1/pins?domain=example.com
 
-# Include backup pin (leaf + intermediate)
-GET /v1/pins?domain=example.com&include-backup-pins=true
+# Get a long-lived signed pin set for baking into an app
+GET /v1/pins?domain=example.com&fallback=1
 ```
 
 **Response:**
@@ -80,7 +84,7 @@ GET /v1/pins?domain=example.com&include-backup-pins=true
 ```json
 {
   "domain": "example.com",
-  "pins": ["b7f3e6a1c2d3..."],
+  "pins": ["av8Q10nPP1d3Fetk2uICr45lSm03+XN1bC6mcMcwmvI="],
   "iat": 1729588800,
   "exp": 1729592400,
   "ttl_seconds": 3600

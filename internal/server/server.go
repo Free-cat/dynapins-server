@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net"
 	"net/http"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -13,12 +14,13 @@ import (
 
 // Server represents the HTTP server
 type Server struct {
-	config      *config.Config
-	validator   *domain.Validator
-	retriever   cert.CertRetriever
-	keyID       string
-	mux         *http.ServeMux
-	rateLimiter *ipRateLimiter
+	config         *config.Config
+	validator      *domain.Validator
+	retriever      cert.CertRetriever
+	keyID          string
+	mux            *http.ServeMux
+	rateLimiter    *ipRateLimiter
+	trustedProxies []*net.IPNet
 }
 
 // New creates a new HTTP server
@@ -27,7 +29,7 @@ func New(cfg *config.Config) *Server {
 		cfg.CertDialTimeout,
 		cfg.CertCacheTTL,
 		cfg.CertCacheMaxEntries,
-		cfg.AllowIPLiterals,
+		cfg.AllowPrivateIPs,
 	))
 }
 
@@ -35,12 +37,13 @@ func New(cfg *config.Config) *Server {
 // This is useful for testing with fake retrievers
 func NewWithRetriever(cfg *config.Config, retriever cert.CertRetriever) *Server {
 	s := &Server{
-		config:      cfg,
-		validator:   domain.NewValidatorWithOptions(cfg.AllowedDomains, cfg.AllowIPLiterals),
-		retriever:   retriever,
-		keyID:       crypto.GenerateKeyID(cfg.PublicKey),
-		mux:         http.NewServeMux(),
-		rateLimiter: newIPRateLimiter(cfg.RateLimitRPS, cfg.RateLimitBurst),
+		config:         cfg,
+		validator:      domain.NewValidatorWithOptions(cfg.AllowedDomains, cfg.AllowIPLiterals),
+		retriever:      retriever,
+		keyID:          crypto.GenerateKeyID(cfg.PublicKey),
+		mux:            http.NewServeMux(),
+		rateLimiter:    newIPRateLimiter(cfg.RateLimitRPS, cfg.RateLimitBurst),
+		trustedProxies: cfg.TrustedProxyCIDRs,
 	}
 
 	// Register routes. /metrics is not rate limited: it is an operator

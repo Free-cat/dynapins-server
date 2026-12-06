@@ -40,18 +40,21 @@ The server is configured entirely via environment variables for maximum flexibil
 | `MAX_HEADER_BYTES` | Maximum size of request headers in bytes | No | `1048576` (1MB) | `1048576`, `524288` |
 | **Domain & Security** |
 | `ALLOWED_DOMAINS` | Comma-separated list of domains and wildcards to allow | **Yes** | - | `"example.com,*.example.com,api.anotherexample.com"` |
-| `SIGNATURE_LIFETIME` | The validity period of the generated JWS signature | No | `1h` | `1h`, `30m`, `2h30m` |
+| `SIGNATURE_LIFETIME` | The validity period of the generated JWS signature (capped by the leaf certificate's remaining validity) | No | `1h` | `1h`, `30m`, `2h30m` |
+| `FALLBACK_LIFETIME` | Signature lifetime used when `?fallback=1` is requested (capped by the leaf certificate's remaining validity) | No | `720h` | `720h`, `2160h` |
 | `PRIVATE_KEY_PEM` | The PEM-encoded ECDSA P-256 private key for signing | One of PEM/FILE | - | `"-----BEGIN PRIVATE KEY-----..."` |
 | `PRIVATE_KEY_FILE` | Path to a PEM key file (Docker secret, K8s mount, secret manager). Used when `PRIVATE_KEY_PEM` is empty | One of PEM/FILE | - | `/run/secrets/dynapins-signing-key` |
 | `ADDITIONAL_PUBLIC_KEYS` | JSON object mapping `kid` to base64-encoded SPKI public keys still trusted during rotation | No | `{}` | `{"a1b2c3d4":"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE..."}` |
-| `ALLOW_IP_LITERALS` | Allow IP addresses as domains (for development only) | No | `false` | `true`, `false` |
+| `ALLOW_IP_LITERALS` | Allow IP addresses as request domains in the whitelist validator (for development only) | No | `false` | `true`, `false` |
+| `ALLOW_PRIVATE_IPS` | **Development only.** Disable private/loopback/CGNAT/NAT64 rejection during certificate retrieval. This defeats the SSRF guard; do not enable in production | No | `false` | `true`, `false` |
 | **Certificate Retrieval & Caching** |
 | `CERT_DIAL_TIMEOUT` | Maximum time to wait when connecting to retrieve certificates | No | `10s` | `10s`, `15s`, `30s` |
-| `CERT_CACHE_TTL` | Certificate cache TTL (0 to disable caching) | No | `5m` | `5m`, `10m`, `0` (disabled) |
+| `CERT_CACHE_TTL` | Certificate cache TTL (0 to disable caching); entries never outlive the leaf certificate minus one minute | No | `5m` | `5m`, `10m`, `0` (disabled) |
 | `CERT_CACHE_MAX_ENTRIES` | Maximum number of cached domains (LRU eviction) | No | `1024` | `512`, `1024`, `4096` |
 | **Rate Limiting** |
 | `RATE_LIMIT_RPS` | Per-client-IP requests per second on `/v1/pins` (≤ 0 disables the per-instance limiter) | No | `20` | `20`, `50`, `0` (disabled) |
 | `RATE_LIMIT_BURST` | Per-client-IP burst size on `/v1/pins` (non-positive derives a value from `RATE_LIMIT_RPS`) | No | `40` | `40`, `80` |
+| `TRUSTED_PROXY_CIDRS` | Comma-separated CIDRs of proxies whose `X-Forwarded-For` is trusted for client-IP keying. Empty means XFF is ignored | No | empty | `"10.0.0.0/8,192.168.0.0/16"` |
 | **Logging** |
 | `LOG_LEVEL` | Logging level (debug, info, warn, error) | No | `info` | `info`, `debug`, `error` |
 
@@ -211,25 +214,28 @@ Retrieve signed certificate pins for a domain.
 
 **Query Parameters:**
 - `domain` (required): The fully qualified domain name to get pins for
-- `include-backup-pins` (optional): Include backup pin from intermediate cert (`true` or `false`, default: `false`)
+- `fallback` (optional): `1`/`true` signs with the long-lived `FALLBACK_LIFETIME` (default: `false`)
+- `include-backup-pins` (optional): deprecated and ignored. The leaf and intermediate pins are always returned (up to two); clients must authorize on the leaf only.
 
 **Example Request:**
 
 ```bash
-# Get primary pin only (leaf certificate)
+# Standard short-lived signed pin set
 curl "http://localhost:8080/v1/pins?domain=example.com"
 
-# Include backup pin (leaf + intermediate)
-curl "http://localhost:8080/v1/pins?domain=example.com&include-backup-pins=true"
+# Long-lived signed pin set for baking into an app (FALLBACK_LIFETIME)
+curl "http://localhost:8080/v1/pins?domain=example.com&fallback=1"
 ```
 
 **Example Response (200 OK):**
 
 ```json
 {
-  "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6ImExYjJjM2Q0In0.eyJkb21haW4iOiJleGFtcGxlLmNvbSIsInBpbnMiOlsiYjdmM2U2YTFjMmQzZTRmNWE2YjdjOGQ5ZTBmMWEyYjNjNGQ1ZTZmN2E4YjljMGQxZTJmM2E0YjVjNmQ3ZThmOSJdLCJpYXQiOjE3Mjk1ODg4MDAsImV4cCI6MTcyOTU5MjQwMCwidHRsX3NlY29uZHMiOjM2MDB9.MEQCIG3..."
+  "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6ImExYjJjM2Q0In0.eyJkb21haW4iOiJleGFtcGxlLmNvbSIsInBpbnMiOlsiYXY4UTEwblBQMWQzRmV0azJ1SUNyNDVsU20wMytYTjFiQzZtY01jd212ST0iXSwiaWF0IjoxNzI5NTg4ODAwLCJleHAiOjE3Mjk1OTI0MDAsInR0bF9zZWNvbmRzIjozNjAwfQ.MEQCIG3..."
 }
 ```
+
+The `Cache-Control: max-age` value is always slightly shorter than the token TTL.
 
 **JWS Token Contents** (when decoded):
 
@@ -246,7 +252,7 @@ Payload:
 {
   "domain": "example.com",
   "pins": [
-    "b7f3e6a1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9"
+    "av8Q10nPP1d3Fetk2uICr45lSm03+XN1bC6mcMcwmvI="
   ],
   "iat": 1729588800,
   "exp": 1729592400,
@@ -254,12 +260,37 @@ Payload:
 }
 ```
 
+Pins are base64-encoded SHA-256 hashes of the certificate SPKI (44 characters including the
+trailing `=`). When an intermediate certificate is present, a second pin is included as a
+backup for rotation; clients must only authorize on the leaf pin.
+
 **Error Responses:**
 
 - **400 Bad Request**: Missing or invalid `domain` parameter
 - **403 Forbidden**: Domain not in whitelist
-- **422 Unprocessable Entity**: Failed to retrieve certificate for domain
+- **422 Unprocessable Entity**: Failed to retrieve the certificate, or the leaf expires too soon to issue a valid token
 - **429 Too Many Requests**: Per-client-IP rate limit exceeded (includes `Retry-After`)
+
+### Signing Key Discovery
+
+**Endpoint:** `GET /.well-known/dsp-signing-keys`
+
+Publishes the signing public keys as base64-encoded SPKI. The first entry is the active
+signing key (matching the `kid` in JWS headers); additional entries are previously trusted
+keys still accepted during a rotation. Clients should fetch this set to bootstrap or rotate
+their trusted public keys.
+
+```bash
+curl "http://localhost:8080/.well-known/dsp-signing-keys"
+```
+
+```json
+{
+  "keys": [
+    {"kid": "a1b2c3d4", "alg": "ES256", "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE..."}
+  ]
+}
+```
 
 ### Health Check Endpoints
 
@@ -352,19 +383,28 @@ rule_files:
 header. `/health`, `/readiness` and `/metrics` are never limited so operators
 can still observe and restart a server under load.
 
-The client key is the host portion of `RemoteAddr`; `X-Forwarded-For` is not
-trusted, because it is attacker-controlled unless a trusted proxy rewrites it.
+By default the client key is the host portion of `RemoteAddr` and
+`X-Forwarded-For` is ignored, because it is attacker-controlled unless a
+trusted proxy rewrites it.
+
+If the server runs behind a proxy you control, set `TRUSTED_PROXY_CIDRS` (for
+example `"10.0.0.0/8,192.168.0.0/16"`). Only peers whose `RemoteAddr` falls
+inside one of those CIDRs have `X-Forwarded-For` honored. The header is walked
+right-to-left (closest hop to the server first), trusted proxy addresses are
+skipped, and the first untrusted address is used as the rate-limit key. This
+right-to-left walk prevents a client from spoofing a leftmost address. A
+malformed header, or one containing only trusted proxies, falls back to
+`RemoteAddr`.
 
 > **This is a per-instance cap, not the primary defense.** Put a rate limiter
 > at the edge (ingress controller, load balancer or reverse proxy) to enforce a
 > global policy across all replicas. The in-process limiter only protects a
-> single instance's certificate cache and outbound dial budget. When the server
-> runs behind a proxy, the in-process limiter sees the proxy's address unless
-> the proxy is configured to preserve the client address and the server is
-> explicitly configured to trust it.
+> single instance's certificate cache and outbound dial budget.
 
-Set `RATE_LIMIT_RPS=0` to disable the in-process limiter (for example when the
-proxy already enforces a limit).
+Size the edge limiter to the expected refresh rate. For example, 100,000 clients
+refreshing once per hour is about **28 rps on average** (100,000 / 3,600); keep
+burst headroom for synchronized refresh storms. When the edge already enforces
+the policy, set `RATE_LIMIT_RPS=0` to disable the in-process limiter entirely.
 
 ## Documentation
 
@@ -560,7 +600,8 @@ val publicKeyPEM = """
 4. **Signature Verification**: Clients **must** verify the JWS signature using the public key before trusting pins.
 5. **Certificate Validation**: The server validates certificates during retrieval (no `InsecureSkipVerify`).
 6. **IP Literal Blocking**: By default, IP addresses are rejected (`ALLOW_IP_LITERALS=false` for production).
-7. **Non-root Execution**: Docker image runs as user 65532 (non-root) for security.
+7. **Private Address Blocking**: Certificate retrieval refuses private, loopback, link-local, CGNAT (`100.64.0.0/10`) and NAT64 (`64:ff9b::/96`) destinations. `ALLOW_PRIVATE_IPS` is development-only and defeats this guard.
+8. **Non-root Execution**: Docker image runs as user 65532 (non-root) for security.
 
 ## 📄 License
 

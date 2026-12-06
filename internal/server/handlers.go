@@ -41,7 +41,7 @@ func (s *Server) handleGetPins(w http.ResponseWriter, r *http.Request) {
 	// Rate limit before doing any work. Only /v1/pins is limited; health,
 	// readiness and metrics must stay reachable during a flood.
 	if s.rateLimiter != nil {
-		if allowed, retryAfter := s.rateLimiter.allow(clientIP(r)); !allowed {
+		if allowed, retryAfter := s.rateLimiter.allow(clientIP(r, s.trustedProxies)); !allowed {
 			metrics.PinsRateLimited.Inc()
 			rec.Header().Set("Retry-After", strconv.Itoa(int(retryAfter.Seconds())))
 			writeError(rec, "Rate limit exceeded", http.StatusTooManyRequests)
@@ -110,9 +110,31 @@ func (s *Server) handleGetPins(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Retrieve certificates for the domain
-	certs, err := s.retriever.GetCertificates(domain)
+	certs, err := s.retriever.GetCertificates(r.Context(), domain)
 	if err != nil {
 		logger.Error("Failed to retrieve certificates", "domain", domain, "error", err)
+		writeError(rec, "Failed to retrieve certificate for domain", http.StatusUnprocessableEntity)
+		logger.Info("Request completed",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"domain", domain,
+			"status", http.StatusUnprocessableEntity,
+			"error", "cert_retrieval_failed",
+			"duration_ms", time.Since(start).Milliseconds())
+		return
+	}
+
+	// Never sign a token with no certificate pins.
+	if len(certs) == 0 {
+		logger.Warn("Certificate chain is empty", "domain", domain)
+		writeError(rec, "Failed to retrieve certificate for domain", http.StatusUnprocessableEntity)
+		return
+	}
+
+	// Never sign a token that can outlive the leaf certificate.
+	ttl, err = tokenTTL(ttl, certs)
+	if err != nil {
+		logger.Warn("Certificate cannot support a token lifetime", "domain", domain, "error", err)
 		writeError(rec, "Failed to retrieve certificate for domain", http.StatusUnprocessableEntity)
 		logger.Info("Request completed",
 			"method", r.Method,
@@ -132,7 +154,7 @@ func (s *Server) handleGetPins(w http.ResponseWriter, r *http.Request) {
 		certsForPinning = certs[:1]
 	}
 
-	// Generate SPKI hashes in TrustKit format: base64(SHA256(SPKI))
+	// Generate SPKI hashes: base64(SHA256(SPKI))
 	pins := crypto.GenerateSPKIHashes(certsForPinning)
 
 	// Create JWS token
@@ -161,9 +183,14 @@ func (s *Server) handleGetPins(w http.ResponseWriter, r *http.Request) {
 		"jws": jwsToken,
 	}
 
-	// Write response. max-age lets caches reuse the signed set until it expires.
+	// Write response. max-age keeps caches slightly short of the token expiry
+	// so a cached response is never served past the signature's validity.
+	maxAge := ttl - minDuration(time.Minute, ttl/10)
+	if maxAge < 0 {
+		maxAge = 0
+	}
 	rec.Header().Set("Content-Type", "application/json")
-	rec.Header().Set("Cache-Control", fmt.Sprintf("max-age=%d", int(ttl.Seconds())))
+	rec.Header().Set("Cache-Control", fmt.Sprintf("max-age=%d", int(maxAge.Seconds())))
 	rec.WriteHeader(http.StatusOK)
 	if err := json.NewEncoder(rec).Encode(response); err != nil {
 		logger.Error("Failed to encode response", "error", err)
@@ -177,6 +204,54 @@ func (s *Server) handleGetPins(w http.ResponseWriter, r *http.Request) {
 		"pin_count", len(pins),
 		"fallback", isFallback,
 		"duration_ms", time.Since(start).Milliseconds())
+}
+
+// certExpirySafetyMargin is subtracted from the leaf certificate's remaining
+// validity so a signed token never outlives the certificate it pins.
+const certExpirySafetyMargin = time.Minute
+
+// tokenTTL caps the configured token lifetime by the leaf certificate's
+// remaining validity minus a safety margin. An already-expired leaf, or one
+// with too little validity left to cover the margin, returns an error.
+//
+// The margin is a full minute for normal certificates. For certificates that
+// expire within two minutes it shrinks to half the remaining validity so short
+// lived test/private leaves can still serve a token (with a shorter lifetime)
+// instead of being rejected outright.
+func tokenTTL(configured time.Duration, certs []*x509.Certificate) (time.Duration, error) {
+	if configured <= 0 {
+		return 0, fmt.Errorf("configured token lifetime must be positive, got %s", configured)
+	}
+	if len(certs) == 0 || certs[0] == nil {
+		return configured, nil
+	}
+
+	leaf := certs[0]
+	remaining := time.Until(leaf.NotAfter)
+	if remaining <= 0 {
+		return 0, fmt.Errorf("leaf certificate expired at %s", leaf.NotAfter.UTC().Format(time.RFC3339))
+	}
+
+	margin := certExpirySafetyMargin
+	if remaining <= 2*margin {
+		margin = remaining / 2
+	}
+	limit := remaining - margin
+	if limit <= 0 {
+		return 0, fmt.Errorf("leaf certificate expires in %s, too soon to issue a token", remaining.Round(time.Second))
+	}
+	if limit < configured {
+		return limit, nil
+	}
+	return configured, nil
+}
+
+// minDuration returns the smaller of a and b.
+func minDuration(a, b time.Duration) time.Duration {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 // handleSigningKeys handles GET /.well-known/dsp-signing-keys.
