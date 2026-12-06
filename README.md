@@ -470,7 +470,7 @@ Pre-built multi-platform images: [ghcr.io/free-cat/dynapins-server](https://gith
 docker pull ghcr.io/free-cat/dynapins-server:latest
 
 # Or specific version
-docker pull ghcr.io/free-cat/dynapins-server:v0.3.0
+docker pull ghcr.io/free-cat/dynapins-server:0.3.0
 ```
 
 ### Build Your Own
