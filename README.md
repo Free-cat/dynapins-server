@@ -1,7 +1,7 @@
 # Dynapins Server
 
 [![CI](https://github.com/Free-cat/dynapins-server/actions/workflows/ci.yml/badge.svg)](https://github.com/Free-cat/dynapins-server/actions/workflows/ci.yml)
-[![Docker Pulls](https://img.shields.io/docker/pulls/freecats/dynapins-server)](https://hub.docker.com/r/freecats/dynapins-server)
+[![GHCR](https://img.shields.io/badge/ghcr.io-dynapins--server-blue)](https://github.com/Free-cat/dynapins-server/pkgs/container/dynapins-server)
 [![Go Report Card](https://goreportcard.com/badge/github.com/Free-cat/dynapins-server)](https://goreportcard.com/report/github.com/Free-cat/dynapins-server)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
@@ -85,12 +85,12 @@ openssl pkcs8 -topk8 -nocrypt -in private_key.pem -out private_key_pkcs8.pem
 Pull and run the pre-built image:
 
 ```bash
-docker pull freecats/dynapins-server:latest
+docker pull ghcr.io/free-cat/dynapins-server:latest
 
 docker run -p 8080:8080 \
   -e ALLOWED_DOMAINS="example.com,*.example.com" \
   -e PRIVATE_KEY_PEM="$(cat private_key.pem)" \
-  freecats/dynapins-server:latest
+  ghcr.io/free-cat/dynapins-server:latest
 ```
 
 ### Option 2: Build from Source
@@ -462,15 +462,15 @@ This does NOT allow:
 
 ## Docker Images
 
-Pre-built multi-platform images: [freecats/dynapins-server](https://hub.docker.com/r/freecats/dynapins-server)
+Pre-built multi-platform images: [ghcr.io/free-cat/dynapins-server](https://github.com/Free-cat/dynapins-server/pkgs/container/dynapins-server)
 
 **Platforms:** `linux/amd64`, `linux/arm64`
 
 ```bash
-docker pull freecats/dynapins-server:latest
+docker pull ghcr.io/free-cat/dynapins-server:latest
 
 # Or specific version
-docker pull freecats/dynapins-server:v0.2.0
+docker pull ghcr.io/free-cat/dynapins-server:v0.3.0
 ```
 
 ### Build Your Own

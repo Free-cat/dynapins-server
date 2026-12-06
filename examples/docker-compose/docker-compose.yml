@@ -2,7 +2,7 @@ version: '3.8'
 
 services:
   dynapins-server:
-    image: freecats/dynapins-server:latest
+    image: ghcr.io/free-cat/dynapins-server:latest
     container_name: dynapins-server
     restart: unless-stopped
     ports:
