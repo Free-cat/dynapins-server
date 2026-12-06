@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-06
+
+### Fixed
+- Rate limiting now keys on the real client when the peer is in `TRUSTED_PROXY_CIDRS`
+  (right-to-left `X-Forwarded-For`); untrusted peers still ignore the header.
+- Signing keys must be ECDSA P-256; P-384/P-521 PEMs are rejected at startup instead of issuing
+  tokens no client can verify.
+- `ALLOW_IP_LITERALS` no longer disables the SSRF guard. `ALLOW_PRIVATE_IPS` is a separate,
+  development-only switch; CGNAT and NAT64 ranges are blocked.
+- Token and certificate-cache lifetimes are capped by the leaf's remaining validity, and
+  `Cache-Control: max-age` is slightly shorter than the token TTL.
+- Certificate retrieval is context-aware and coalesces concurrent misses with singleflight.
+- Empty certificate chains are rejected instead of being signed into an empty pinset.
+
+### Added
+- `TRUSTED_PROXY_CIDRS`, `ALLOW_PRIVATE_IPS`, version logging via `-ldflags`, and a tag/VERSION
+  check in the release workflow.
+
 ## [0.3.0] - 2026-12-06
 
 ### Added
@@ -90,7 +108,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Stateless architecture with no database requirements
 - Environment variable-based configuration
 
-[Unreleased]: https://github.com/Free-cat/dynapins-server/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/Free-cat/dynapins-server/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/Free-cat/dynapins-server/compare/v0.3.0...v0.3.1
 [0.2.1]: https://github.com/Free-cat/dynapins-server/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Free-cat/dynapins-server/compare/v0.0.1...v0.2.0
 [0.0.1]: https://github.com/Free-cat/dynapins-server/releases/tag/v0.0.1

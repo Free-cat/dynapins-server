@@ -24,7 +24,7 @@ info:
     header is walked right-to-left and the first untrusted hop is used. Set
     `RATE_LIMIT_RPS=0` when an edge limiter enforces the global policy. For example,
     100k clients refreshing hourly average roughly 28 rps.
-  version: 0.3.0
+  version: 0.3.1
   contact:
     name: Dynapins Team
     url: https://github.com/Free-cat/dynapins-server
