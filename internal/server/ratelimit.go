@@ -146,7 +146,7 @@ func (l *ipRateLimiter) evictOldestLocked() {
 // untrusted peer ignores X-Forwarded-For entirely because it is
 // attacker-controlled.
 func clientIP(r *http.Request, trusted []*net.IPNet) string {
-	remoteHost := r.RemoteAddr
+	var remoteHost string
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
 		remoteHost = host
 	} else if ip, ok := parseForwardedIP(r.RemoteAddr); ok {
