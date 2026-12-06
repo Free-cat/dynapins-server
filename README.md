@@ -19,7 +19,7 @@ A Go-based HTTP server that provides signed TLS certificate pins for dynamic SSL
 
 ## Prerequisites
 
-- **Go 1.25+** (for local development)
+- **Go 1.26+** (for local development)
 - **Docker** (for containerized deployment)
 
 ## Configuration
