@@ -120,7 +120,7 @@ func Load() (*Config, error) {
 		// Allow secret managers / Docker secrets / K8s mounts to provide the key
 		// as a file instead of an environment variable.
 		if path := os.Getenv("PRIVATE_KEY_FILE"); path != "" {
-			data, readErr := os.ReadFile(path)
+			data, readErr := os.ReadFile(path) // #nosec G304 G703 -- operator-supplied secret mount, never request input
 			if readErr != nil {
 				return nil, fmt.Errorf("failed to read PRIVATE_KEY_FILE: %w", readErr)
 			}

@@ -252,7 +252,7 @@ func (r *Retriever) fetchCertificates(domain string) ([]*x509.Certificate, error
 	})
 
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
-		raw.Close()
+		_ = raw.Close() // #nosec G104 -- connection is being discarded; close errors are not actionable here
 		return nil, fmt.Errorf("failed to connect to %s: %w", domain, err)
 	}
 	defer tlsConn.Close()
